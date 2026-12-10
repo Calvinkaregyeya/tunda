@@ -1,9 +1,25 @@
 import { ProcurementModel } from './procurement.model';
+import { SaleStockItemModel } from './sale-stock-item.model';
+import { SaleModel } from './sale.model';
 import { ShopModel } from './shop.model';
 import { StockItemModel } from './stock-item.model';
 
 // Every TypeORM entity in the app. Entities live in model/, at their own
 // level, so the domain and web layers can both use them.
-export const models = [ShopModel, StockItemModel, ProcurementModel];
+export const models = [
+  ShopModel,
+  StockItemModel,
+  ProcurementModel,
+  SaleModel,
+  SaleStockItemModel,
+];
 
-export { ProcurementModel, ShopModel, StockItemModel };
+export { SALE_TYPES } from './sale.model';
+export type { SaleType } from './sale.model';
+export {
+  ProcurementModel,
+  SaleModel,
+  SaleStockItemModel,
+  ShopModel,
+  StockItemModel,
+};
