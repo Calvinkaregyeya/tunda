@@ -1,0 +1,54 @@
+{
+  "name": "tunda",
+  "version": "0.1.0",
+  "description": "A small retail ERP API that shows one-way module dependencies, a coordinator and domain events with NestJS, TypeORM and typeorm-transactional.",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "test": "jest --runInBand",
+    "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "typeorm": "typeorm-ts-node-commonjs -d src/config/data-source.ts",
+    "migration:generate": "pnpm typeorm migration:generate",
+    "migration:run": "pnpm typeorm migration:run",
+    "migration:revert": "pnpm typeorm migration:revert"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12",
+    "@nestjs/core": "^12",
+    "@nestjs/event-emitter": "^12",
+    "@nestjs/platform-express": "^12",
+    "@nestjs/swagger": "^12",
+    "@nestjs/typeorm": "^12",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.2",
+    "mysql2": "^3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "typeorm": "^0.3.31",
+    "typeorm-transactional": "^0.5.0"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^12",
+    "@nestjs/testing": "^12",
+    "@types/express": "^5",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22",
+    "@types/supertest": "^6",
+    "jest": "^29.7.0",
+    "prettier": "^3.4.2",
+    "supertest": "^7",
+    "ts-jest": "^29.4.0",
+    "ts-node": "^10.9.2",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^5.7.3"
+  }
+}
