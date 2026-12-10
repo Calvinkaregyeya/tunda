@@ -11,6 +11,7 @@ import { BulkProcurementModule } from './web/bulk-procurement/bulk-procurement.m
 import { DomainErrorFilter } from './web/domain-error.filter';
 import { HealthModule } from './web/health/health.module';
 import { ProcurementModule } from './web/procurement/procurement.module';
+import { SaleModule } from './web/sale/sale.module';
 import { ShopModule } from './web/shop/shop.module';
 import { StockModule } from './web/stock/stock.module';
 
@@ -32,6 +33,7 @@ import { StockModule } from './web/stock/stock.module';
     StockModule,
     ProcurementModule,
     BulkProcurementModule,
+    SaleModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainErrorFilter },

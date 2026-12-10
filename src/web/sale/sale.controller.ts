@@ -1,0 +1,29 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { SaleService } from '../../domain/shop/submodules/stock/sale/sale.service';
+import { ShopId } from '../shop/shop-id.decorator';
+import { ShopGuard } from '../shop/shop.guard';
+import { CreateSaleDto } from './dto/create-sale.dto';
+
+@ApiTags('sales')
+@ApiSecurity('x-shop')
+@UseGuards(ShopGuard)
+@Controller('sales')
+export class SaleController {
+  constructor(private readonly saleService: SaleService) {}
+
+  @Post()
+  create(@Body() dto: CreateSaleDto, @ShopId() shopId: string) {
+    return this.saleService.create(shopId, dto);
+  }
+
+  @Get()
+  list(@ShopId() shopId: string) {
+    return this.saleService.list(shopId);
+  }
+
+  @Get(':id')
+  get(@Param('id', ParseUUIDPipe) id: string, @ShopId() shopId: string) {
+    return this.saleService.get(id, shopId);
+  }
+}
