@@ -11,6 +11,7 @@ import { databaseOptions } from './config/database.options';
 import { BulkProcurementModule } from './web/bulk-procurement/bulk-procurement.module';
 import { DomainErrorFilter } from './web/domain-error.filter';
 import { HealthModule } from './web/health/health.module';
+import { LedgerModule } from './web/ledger/ledger.module';
 import { ProcurementModule } from './web/procurement/procurement.module';
 import { SaleModule } from './web/sale/sale.module';
 import { ShopModule } from './web/shop/shop.module';
@@ -37,6 +38,7 @@ import { StockModule } from './web/stock/stock.module';
     ProcurementModule,
     BulkProcurementModule,
     SaleModule,
+    LedgerModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainErrorFilter },

@@ -1,3 +1,4 @@
+import { LedgerEntryModel } from './ledger-entry.model';
 import { ProcurementModel } from './procurement.model';
 import { SaleStockItemModel } from './sale-stock-item.model';
 import { SaleModel } from './sale.model';
@@ -12,11 +13,15 @@ export const models = [
   ProcurementModel,
   SaleModel,
   SaleStockItemModel,
+  LedgerEntryModel,
 ];
 
+export { LEDGER_SOURCES } from './ledger-entry.model';
+export type { LedgerSource } from './ledger-entry.model';
 export { SALE_TYPES } from './sale.model';
 export type { SaleType } from './sale.model';
 export {
+  LedgerEntryModel,
   ProcurementModel,
   SaleModel,
   SaleStockItemModel,
