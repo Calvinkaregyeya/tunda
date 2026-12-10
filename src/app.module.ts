@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { Module, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
@@ -6,7 +7,9 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
+import { DomainErrorFilter } from './web/domain-error.filter';
 import { HealthModule } from './web/health/health.module';
+import { ShopModule } from './web/shop/shop.module';
 
 @Module({
   imports: [
@@ -22,6 +25,14 @@ import { HealthModule } from './web/health/health.module';
       },
     }),
     HealthModule,
+    ShopModule,
+  ],
+  providers: [
+    { provide: APP_FILTER, useClass: DomainErrorFilter },
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({ whitelist: true, transform: true }),
+    },
   ],
 })
 export class AppModule {}
