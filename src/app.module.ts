@@ -7,6 +7,7 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
+import { BulkProcurementModule } from './web/bulk-procurement/bulk-procurement.module';
 import { DomainErrorFilter } from './web/domain-error.filter';
 import { HealthModule } from './web/health/health.module';
 import { ProcurementModule } from './web/procurement/procurement.module';
@@ -30,6 +31,7 @@ import { StockModule } from './web/stock/stock.module';
     ShopModule,
     StockModule,
     ProcurementModule,
+    BulkProcurementModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainErrorFilter },
