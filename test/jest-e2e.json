@@ -1,0 +1,14 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "..",
+  "testRegex": "test/.*\\.e2e-spec\\.ts$",
+  "transform": {
+    "node_modules[/\\\\].*[/\\\\]@nestjs[/\\\\].*\\.js$": "<rootDir>/jest-nest-esm-transform.cjs",
+    "^.+\\.ts$": "ts-jest"
+  },
+  "transformIgnorePatterns": ["[/\\\\]node_modules[/\\\\](?!\\.pnpm[/\\\\]@nestjs\\+|@nestjs\\/)"],
+  "globalSetup": "<rootDir>/test/global-setup.ts",
+  "setupFiles": ["<rootDir>/test/setup-env.ts"],
+  "testEnvironment": "node",
+  "testTimeout": 60000
+}
