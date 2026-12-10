@@ -10,6 +10,7 @@ import { databaseOptions } from './config/database.options';
 import { DomainErrorFilter } from './web/domain-error.filter';
 import { HealthModule } from './web/health/health.module';
 import { ShopModule } from './web/shop/shop.module';
+import { StockModule } from './web/stock/stock.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { ShopModule } from './web/shop/shop.module';
     }),
     HealthModule,
     ShopModule,
+    StockModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainErrorFilter },
