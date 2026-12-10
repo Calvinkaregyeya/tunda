@@ -17,9 +17,10 @@ FROM deps AS build
 COPY . .
 RUN pnpm build
 
-# ---- test: the build stage plus the test runner (used by the `e2e` service)
+# ---- test: the build stage plus the test runner (used by the `e2e` service:
+#      unit tests first, then end-to-end tests against MySQL)
 FROM build AS test
-CMD ["pnpm", "test:e2e"]
+CMD ["sh", "-c", "pnpm test && pnpm test:e2e"]
 
 # ---- prod-deps: runtime dependencies only
 FROM base AS prod-deps
