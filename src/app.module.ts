@@ -10,6 +10,7 @@ import {
 import { databaseOptions } from './config/database.options';
 import { BulkProcurementModule } from './web/bulk-procurement/bulk-procurement.module';
 import { DomainErrorFilter } from './web/domain-error.filter';
+import { ExpenseModule } from './web/expenses/expense.module';
 import { HealthModule } from './web/health/health.module';
 import { LedgerModule } from './web/ledger/ledger.module';
 import { ProcurementModule } from './web/procurement/procurement.module';
@@ -34,6 +35,7 @@ import { StockModule } from './web/stock/stock.module';
     EventEmitterModule.forRoot(),
     HealthModule,
     ShopModule,
+    ExpenseModule,
     StockModule,
     ProcurementModule,
     BulkProcurementModule,

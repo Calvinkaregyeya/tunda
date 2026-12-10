@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { SaleCompletedEvent } from '../../../../events';
+import { ExpenseRecordedEvent, SaleCompletedEvent } from '../../../../events';
 import { LedgerService } from './ledger.service';
 
 // The ledger listens for things that have already happened elsewhere in the
-// shop. It imports the event classes, never the modules that publish them:
+// shop: completed sales and recorded expenses. It imports the event classes, never the modules that publish them:
 // sale doesn't know the ledger exists.
 @Injectable()
 export class LedgerListener {
@@ -30,6 +30,21 @@ export class LedgerListener {
       });
     } catch (error) {
       this.logger.error(`Could not record sale ${event.saleId} in the ledger`, error);
+    }
+  }
+
+  @OnEvent(ExpenseRecordedEvent.eventName, { async: true, promisify: true })
+  async onExpenseRecorded(event: ExpenseRecordedEvent): Promise<void> {
+    try {
+      await this.ledgerService.record({
+        shopId: event.shopId,
+        source: 'expense',
+        sourceId: event.expenseId,
+        amount: -event.amount,
+        description: `Expense: ${event.description}`,
+      });
+    } catch (error) {
+      this.logger.error(`Could not record expense ${event.expenseId} in the ledger`, error);
     }
   }
 }
