@@ -1,0 +1,59 @@
+name: tunda
+
+services:
+  mysql:
+    image: docker.io/library/mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-tunda}
+      MYSQL_DATABASE: ${DB_DATABASE:-tunda}
+    ports:
+      - '${DB_HOST_PORT:-3308}:3306'
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # The API. Migrations run on startup, so `docker compose up` is all it needs.
+  api:
+    build:
+      context: .
+      target: runtime
+    image: tunda-api:local
+    environment:
+      PORT: 3000
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD:-tunda}
+      DB_DATABASE: ${DB_DATABASE:-tunda}
+    ports:
+      - '${PORT:-3000}:3000'
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # End-to-end tests against a separate, throwaway database.
+  # Run with: docker compose --profile test run --rm e2e
+  e2e:
+    build:
+      context: .
+      target: test
+    image: tunda-api:test
+    profiles: ['test']
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD:-tunda}
+      DB_DATABASE: tunda_test
+      DB_RESET: 'true'
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
