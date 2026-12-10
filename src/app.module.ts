@@ -1,5 +1,6 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
@@ -28,6 +29,8 @@ import { StockModule } from './web/stock/stock.module';
         return addTransactionalDataSource(new DataSource(options));
       },
     }),
+    // In-process events: sale publishes SaleCompleted, ledger listens.
+    EventEmitterModule.forRoot(),
     HealthModule,
     ShopModule,
     StockModule,
