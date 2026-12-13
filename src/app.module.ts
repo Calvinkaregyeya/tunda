@@ -8,17 +8,20 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
+import { AccountModule } from './web/account/account.module';
+import { AuthModule } from './web/account/user/auth/auth.module';
+import { ExpenseModule } from './web/account/user/shop/expenses/expense.module';
+import { LedgerModule } from './web/account/user/shop/ledger/ledger.module';
+import { ShopModule } from './web/account/user/shop/shop.module';
+import { BulkProcurementModule } from './web/account/user/shop/stock/procurement/bulk-procurement/bulk-procurement.module';
+import { ProcurementModule } from './web/account/user/shop/stock/procurement/procurement.module';
+import { SaleModule } from './web/account/user/shop/stock/sale/sale.module';
+import { StockModule } from './web/account/user/shop/stock/stock.module';
+import { UserModule } from './web/account/user/user.module';
 import { AuthGuard } from './web/auth/auth.guard';
-import { AuthModule } from './web/auth/auth.module';
-import { BulkProcurementModule } from './web/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.module';
+import { DatabaseErrorFilter } from './web/database-error.filter';
 import { DomainErrorFilter } from './web/domain-error.filter';
-import { ExpenseModule } from './web/shop/submodules/expenses/expense.module';
 import { HealthModule } from './web/health/health.module';
-import { LedgerModule } from './web/shop/submodules/ledger/ledger.module';
-import { ProcurementModule } from './web/shop/submodules/stock/procurement/procurement.module';
-import { SaleModule } from './web/shop/submodules/stock/sale/sale.module';
-import { ShopModule } from './web/shop/shop.module';
-import { StockModule } from './web/shop/submodules/stock/stock.module';
 import { SuccessResponseInterceptor } from './web/success-response.interceptor';
 
 @Module({
@@ -37,6 +40,9 @@ import { SuccessResponseInterceptor } from './web/success-response.interceptor';
     // In-process events: sale publishes SaleCompleted, ledger listens.
     EventEmitterModule.forRoot(),
     HealthModule,
+    // The tree, root first: account → user → auth and shop → shop's modules.
+    AccountModule,
+    UserModule,
     AuthModule,
     ShopModule,
     ExpenseModule,
@@ -51,7 +57,9 @@ import { SuccessResponseInterceptor } from './web/success-response.interceptor';
     { provide: APP_GUARD, useClass: AuthGuard },
     // Every successful response is { success, message, data }.
     { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
+    // Errors in business terms, then the database's own as a safety net.
     { provide: APP_FILTER, useClass: DomainErrorFilter },
+    { provide: APP_FILTER, useClass: DatabaseErrorFilter },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({ whitelist: true, transform: true }),

@@ -1,12 +1,11 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from '../src/app.module';
 
 // The whole app against a real MySQL database: real transactions, real
-// rollbacks, real row locks. Every test registers its own users and opens its
+// rollbacks, real row locks. Every test signs up its own users and opens its
 // own shops, so tests don't share data.
 describe('Tunda (end to end)', () => {
   let app: INestApplication;
@@ -29,19 +28,39 @@ describe('Tunda (end to end)', () => {
   const api = () => request(app.getHttpServer());
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
+  // A phone number no other test has used. The database is reset every run.
+  let phones = 0;
+  const newPhone = () => `+256700${String(++phones).padStart(6, '0')}`;
+
+  // A signed-in user whose token is for one account.
   interface Caller {
     token: string;
     userId: string;
-    email: string;
+    phone: string;
+    accountId: string;
   }
 
-  async function register(name = 'Owner'): Promise<Caller> {
-    const email = `${name.toLowerCase()}-${randomUUID()}@example.com`;
+  async function signUp(name = 'Owner'): Promise<Caller> {
+    const phone = newPhone();
     const res = await api()
-      .post('/api/auth/register')
-      .send({ email, name, password: PASSWORD })
+      .post('/api/auth/signup')
+      .send({ phone, name, password: PASSWORD, accountName: `${name}'s business` })
       .expect(201);
-    return { token: res.body.data.accessToken, userId: res.body.data.user.id, email };
+    const { accessToken, user, account } = res.body.data;
+    return { token: accessToken, userId: user.id, phone, accountId: account.id };
+  }
+
+  async function login(phone: string, password = PASSWORD) {
+    return (await api().post('/api/auth/login').send({ phone, password }).expect(200)).body.data;
+  }
+
+  async function selectAccount(token: string, accountId: string): Promise<string> {
+    const res = await api()
+      .post('/api/auth/select-account')
+      .set(bearer(token))
+      .send({ accountId })
+      .expect(200);
+    return res.body.data.accessToken;
   }
 
   async function openShop(caller: Caller, name = 'Test shop'): Promise<string> {
@@ -49,8 +68,24 @@ describe('Tunda (end to end)', () => {
     return res.body.data.id;
   }
 
+  const addUser = (by: Caller, shopId: string, body: { phone: string; name: string; password: string }) =>
+    api().post(`/api/shops/${shopId}/users`).set(bearer(by.token)).send(body);
+
+  // An owner adds a new user to their shop; the new user signs in and picks the account.
+  async function addToShop(owner: Caller, shopId: string, name = 'Joseph'): Promise<Caller> {
+    const phone = newPhone();
+    const added = await addUser(owner, shopId, { phone, name, password: PASSWORD }).expect(201);
+    const { accessToken } = await login(phone);
+    return {
+      token: await selectAccount(accessToken, owner.accountId),
+      userId: added.body.data.userId,
+      phone,
+      accountId: owner.accountId,
+    };
+  }
+
   // Requests to one shop's routes: signed in as `caller`, with x-shop set.
-  function inShop(caller: Caller, shopId: string) {
+  function inShop(caller: Pick<Caller, 'token'>, shopId: string) {
     const headers = { ...bearer(caller.token), 'x-shop': shopId };
     return {
       get: (url: string) => api().get(url).set(headers),
@@ -88,7 +123,7 @@ describe('Tunda (end to end)', () => {
 
   // A signed-in owner with a shop holding 5 x A (1000 each) and 1 x B (2500.50).
   async function shopWithStock() {
-    const owner = await register();
+    const owner = await signUp();
     const shopId = await openShop(owner);
     const shop = inShop(owner, shopId);
     await importDelivery(shop, [
@@ -108,52 +143,71 @@ describe('Tunda (end to end)', () => {
       .expect(200, { success: true, message: 'Operation successful', data: { status: 'ok' } }));
 
   describe('auth', () => {
-    it('registers a user and gives back an access token, never the password', async () => {
-      const email = `rose-${randomUUID()}@example.com`;
+    it('signs up a user who owns a new account, with a token already for it, never the password', async () => {
+      const phone = newPhone();
       const res = await api()
-        .post('/api/auth/register')
-        .send({ email: email.toUpperCase(), name: 'Rose', password: PASSWORD })
+        .post('/api/auth/signup')
+        .send({
+          phone: `${phone.slice(0, 4)} ${phone.slice(4, 7)} ${phone.slice(7)}`,
+          name: 'Rose',
+          password: PASSWORD,
+          accountName: 'Nakato Traders',
+        })
         .expect(201);
 
-      expect(res.body.success).toBe(true);
-      expect(res.body.message).toBe('Account created');
-      expect(res.body.data.accessToken).toEqual(expect.any(String));
-      expect(res.body.data.user).toMatchObject({ email, name: 'Rose' });
+      expect(res.body.message).toBe('Signed up');
+      expect(res.body.data.user).toMatchObject({ phone, name: 'Rose' });
+      expect(res.body.data.account).toMatchObject({ name: 'Nakato Traders', role: 'owner' });
       expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|scrypt/);
-    });
 
-    it('refuses a second account for the same email, whatever its case', async () => {
-      const rose = await register('Rose');
-      await api()
-        .post('/api/auth/register')
-        .send({ email: rose.email.toUpperCase(), name: 'Rose again', password: PASSWORD })
-        .expect(409);
-    });
-
-    it('signs in, and the token says who you are', async () => {
-      const rose = await register('Rose');
-      const login = await api()
-        .post('/api/auth/login')
-        .send({ email: rose.email, password: PASSWORD })
+      const current = await api()
+        .get('/api/accounts/current')
+        .set(bearer(res.body.data.accessToken))
         .expect(200);
-      expect(login.body.message).toBe('Signed in');
-
-      const me = await api().get('/api/auth/me').set(bearer(login.body.data.accessToken)).expect(200);
-      expect(me.body.data).toMatchObject({ id: rose.userId, email: rose.email });
+      expect(current.body.data).toMatchObject({ name: 'Nakato Traders', role: 'owner' });
     });
 
-    it('gives the same 401 for a wrong password and an unknown email', async () => {
-      const rose = await register('Rose');
-      const wrongPassword = await api()
-        .post('/api/auth/login')
-        .send({ email: rose.email, password: 'not the password' })
-        .expect(401);
-      const unknownEmail = await api()
-        .post('/api/auth/login')
-        .send({ email: `nobody-${randomUUID()}@example.com`, password: PASSWORD })
-        .expect(401);
+    it('refuses a second user with the same phone number, however it is written (409)', async () => {
+      const rose = await signUp('Rose');
+      const res = await api()
+        .post('/api/auth/signup')
+        .send({
+          phone: `${rose.phone.slice(0, 4)}-${rose.phone.slice(4)}`,
+          name: 'Rose again',
+          password: PASSWORD,
+          accountName: 'Another business',
+        })
+        .expect(409);
+      expect(res.body).toMatchObject({ statusCode: 409, error: 'PhoneTakenError' });
+    });
 
-      expect(wrongPassword.body.message).toBe(unknownEmail.body.message);
+    it('signs in with a token that can only choose an account, then selects one', async () => {
+      const rose = await signUp('Rose');
+      const signedIn = await login(rose.phone);
+      expect(signedIn.accounts).toEqual([
+        { id: rose.accountId, name: "Rose's business", role: 'owner' },
+      ]);
+
+      // Not inside an account yet: account routes say to choose one.
+      await api().get('/api/shops').set(bearer(signedIn.accessToken)).expect(403);
+      const me = await api().get('/api/auth/me').set(bearer(signedIn.accessToken)).expect(200);
+      expect(me.body.data).toMatchObject({ id: rose.userId, phone: rose.phone });
+
+      const token = await selectAccount(signedIn.accessToken, rose.accountId);
+      await api().get('/api/shops').set(bearer(token)).expect(200);
+    });
+
+    it('gives the same 401 for a wrong password, an unknown phone and a malformed one', async () => {
+      const rose = await signUp('Rose');
+      const send = (phone: string, password: string) =>
+        api().post('/api/auth/login').send({ phone, password }).expect(401);
+
+      const messages = await Promise.all([
+        send(rose.phone, 'not the password'),
+        send(newPhone(), PASSWORD),
+        send('not a phone', PASSWORD),
+      ]);
+      expect(new Set(messages.map((r) => r.body.message)).size).toBe(1);
     });
 
     it('needs a valid token on every other route', async () => {
@@ -163,21 +217,65 @@ describe('Tunda (end to end)', () => {
     });
 
     it('validates sign-up', async () => {
-      await api()
-        .post('/api/auth/register')
-        .send({ email: 'not-an-email', name: 'Rose', password: PASSWORD })
-        .expect(400);
-      await api()
-        .post('/api/auth/register')
-        .send({ email: `rose-${randomUUID()}@example.com`, name: 'Rose', password: 'short' })
-        .expect(400);
+      const valid = { phone: newPhone(), name: 'Rose', password: PASSWORD, accountName: 'Shop' };
+      await api().post('/api/auth/signup').send({ ...valid, accountName: undefined }).expect(400);
+      await api().post('/api/auth/signup').send({ ...valid, password: 'short' }).expect(400);
+      // Well-formed text, but not a phone number: the domain refuses it.
+      const res = await api().post('/api/auth/signup').send({ ...valid, phone: '0772 000 001' }).expect(422);
+      expect(res.body.error).toBe('InvalidPhoneError');
     });
   });
 
-  describe('shops and their owners', () => {
-    it('opens a shop owned by the caller, and lists only their own shops', async () => {
-      const rose = await register('Rose');
-      const joseph = await register('Joseph');
+  describe('accounts', () => {
+    it('lets a user be in more than one account: they open another and switch to it', async () => {
+      const rose = await signUp('Rose');
+      await openShop(rose, 'Kiosk');
+
+      const opened = await api()
+        .post('/api/accounts')
+        .set(bearer(rose.token))
+        .send({ name: 'Nakato Wholesale' })
+        .expect(201);
+      expect(opened.body.data).toMatchObject({ name: 'Nakato Wholesale', role: 'owner' });
+
+      const mine = await api().get('/api/accounts').set(bearer(rose.token)).expect(200);
+      expect(mine.body.data.map((a: { name: string }) => a.name)).toEqual([
+        "Rose's business",
+        'Nakato Wholesale',
+      ]);
+
+      // The second account has its own shops: none yet.
+      const wholesale = await selectAccount(rose.token, opened.body.data.id);
+      const shops = await api().get('/api/shops').set(bearer(wholesale)).expect(200);
+      expect(shops.body.data).toEqual([]);
+    });
+
+    it("answers 404 for an account the caller isn't in", async () => {
+      const rose = await signUp('Rose');
+      const okello = await signUp('Okello');
+      await api()
+        .post('/api/auth/select-account')
+        .set(bearer(rose.token))
+        .send({ accountId: okello.accountId })
+        .expect(404);
+    });
+
+    it('lists who is in the current account, with their roles', async () => {
+      const rose = await signUp('Rose');
+      const joseph = await addToShop(rose, await openShop(rose));
+
+      const res = await api().get('/api/accounts/current/users').set(bearer(joseph.token)).expect(200);
+      expect(res.body.data.map((m: { phone: string; role: string }) => [m.phone, m.role])).toEqual([
+        [rose.phone, 'owner'],
+        [joseph.phone, 'member'],
+      ]);
+    });
+  });
+
+  describe('shops and their users', () => {
+    it('opens a shop in the current account, and lists only that account’s shops', async () => {
+      const rose = await signUp('Rose');
+      const okello = await signUp('Okello');
 
       const opened = await api()
         .post('/api/shops')
@@ -185,76 +283,100 @@ describe('Tunda (end to end)', () => {
         .send({ name: "Rose's kiosk" })
         .expect(201);
       expect(opened.body.message).toBe('Shop opened');
-      await openShop(joseph, "Joseph's shop");
+      await openShop(okello, "Okello's hardware");
 
       const mine = await api().get('/api/shops').set(bearer(rose.token)).expect(200);
       expect(mine.body.data.map((s: { name: string }) => s.name)).toEqual(["Rose's kiosk"]);
     });
 
-    it("answers 404 for someone else's shop, by id or through x-shop", async () => {
-      const rose = await register('Rose');
-      const joseph = await register('Joseph');
+    it("answers 404 for another account's shop, by id or through x-shop", async () => {
+      const rose = await signUp('Rose');
+      const okello = await signUp('Okello');
       const shopId = await openShop(rose);
 
-      await api().get(`/api/shops/${shopId}`).set(bearer(joseph.token)).expect(404);
-      await inShop(joseph, shopId).get('/api/stock-items').expect(404);
+      await api().get(`/api/shops/${shopId}`).set(bearer(okello.token)).expect(404);
+      await inShop(okello, shopId).get('/api/stock-items').expect(404);
     });
 
-    it('lets an owner add another registered user, who can then use the shop', async () => {
-      const rose = await register('Rose');
-      const joseph = await register('Joseph');
-      const stranger = await register('Stranger');
+    it('lets an owner add a new user to a shop, who signs in and uses it', async () => {
+      const rose = await signUp('Rose');
       const shopId = await openShop(rose);
 
-      const added = await api()
-        .post(`/api/shops/${shopId}/owners`)
-        .set(bearer(rose.token))
-        .send({ email: joseph.email })
-        .expect(201);
-      expect(added.body.message).toBe('Owner added');
+      const phone = newPhone();
+      const added = await addUser(rose, shopId, { phone, name: 'Joseph', password: PASSWORD }).expect(201);
+      expect(added.body.message).toBe('User added');
+      expect(added.body.data).toMatchObject({ phone, name: 'Joseph' });
 
-      // Joseph can now reach the shop; the stranger still can't.
+      const signedIn = await login(phone);
+      expect(signedIn.accounts).toEqual([
+        { id: rose.accountId, name: "Rose's business", role: 'member' },
+      ]);
+      const joseph = { token: await selectAccount(signedIn.accessToken, rose.accountId) };
       await inShop(joseph, shopId)
         .post('/api/stock-items', { sku: 'TEA', name: 'Tea 250g', sellingPrice: 3500 })
         .expect(201);
-      await inShop(stranger, shopId).get('/api/stock-items').expect(404);
 
-      const owners = await api().get(`/api/shops/${shopId}/owners`).set(bearer(joseph.token)).expect(200);
-      expect(owners.body.data.map((o: { userId: string }) => o.userId)).toEqual([
-        rose.userId,
-        joseph.userId,
-      ]);
+      const users = await api().get(`/api/shops/${shopId}/users`).set(bearer(joseph.token)).expect(200);
+      expect(users.body.data.map((u: { phone: string }) => u.phone)).toEqual([rose.phone, phone]);
     });
 
-    it('refuses an unknown email, a repeat owner, and a non-owner adding owners', async () => {
-      const rose = await register('Rose');
-      const joseph = await register('Joseph');
+    it("refuses to add a phone number that already belongs to a user, in any account (409)", async () => {
+      const rose = await signUp('Rose');
+      const okello = await signUp('Okello');
       const shopId = await openShop(rose);
-      const addOwner = (by: Caller, email: string) =>
-        api().post(`/api/shops/${shopId}/owners`).set(bearer(by.token)).send({ email });
 
-      await addOwner(rose, `nobody-${randomUUID()}@example.com`).expect(404);
-      await addOwner(rose, rose.email).expect(409);
-      await addOwner(joseph, joseph.email).expect(404);
+      for (const phone of [okello.phone, rose.phone]) {
+        const res = await addUser(rose, shopId, { phone, name: 'Again', password: PASSWORD }).expect(409);
+        expect(res.body.error).toBe('PhoneTakenError');
+      }
+      const users = await api().get(`/api/shops/${shopId}/users`).set(bearer(rose.token)).expect(200);
+      expect(users.body.data).toHaveLength(1);
+    });
+
+    it('lets only account owners open shops and add people', async () => {
+      const rose = await signUp('Rose');
+      const shopId = await openShop(rose);
+      const joseph = await addToShop(rose, shopId);
+
+      await api().post('/api/shops').set(bearer(joseph.token)).send({ name: 'Mine' }).expect(403);
+      await addUser(joseph, shopId, { phone: newPhone(), name: 'Friend', password: PASSWORD }).expect(403);
+    });
+
+    it("keeps a member out of the account's other shops", async () => {
+      const rose = await signUp('Rose');
+      const kiosk = await openShop(rose, 'Kiosk');
+      const store = await openShop(rose, 'Store');
+      const joseph = await addToShop(rose, kiosk);
+
+      const shops = await api().get('/api/shops').set(bearer(joseph.token)).expect(200);
+      expect(shops.body.data.map((s: { name: string }) => s.name)).toEqual(['Kiosk']);
+      await inShop(joseph, store).get('/api/stock-items').expect(404);
     });
   });
 
   describe('the x-shop guard', () => {
     it('needs an x-shop header holding a shop id', async () => {
-      const rose = await register('Rose');
+      const rose = await signUp('Rose');
       await api().get('/api/stock-items').set(bearer(rose.token)).expect(400);
       await inShop(rose, 'not-a-uuid').get('/api/stock-items').expect(400);
     });
 
     it('rejects a shop that does not exist', async () => {
-      const rose = await register('Rose');
+      const rose = await signUp('Rose');
       await inShop(rose, '00000000-0000-4000-8000-000000000000').get('/api/stock-items').expect(404);
+    });
+
+    it('needs a token that has chosen an account', async () => {
+      const rose = await signUp('Rose');
+      const shopId = await openShop(rose);
+      const { accessToken } = await login(rose.phone);
+      await inShop({ token: accessToken }, shopId).get('/api/stock-items').expect(403);
     });
   });
 
   describe('stock', () => {
     it('starts a new stock item with no stock, and rejects a duplicate SKU', async () => {
-      const owner = await register();
+      const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
 
       const created = await shop
@@ -269,7 +391,7 @@ describe('Tunda (end to end)', () => {
     });
 
     it('adds stock through a procurement', async () => {
-      const owner = await register();
+      const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
       const item = await shop
         .post('/api/stock-items', { sku: 'OIL', name: 'Oil 1L', sellingPrice: 9000 })
@@ -290,7 +412,7 @@ describe('Tunda (end to end)', () => {
 
   describe('bulk procurement (the coordinator)', () => {
     it('creates new stock items and tops up existing ones in one import', async () => {
-      const owner = await register();
+      const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
       const res = await importDelivery(shop, [
         { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
@@ -303,7 +425,7 @@ describe('Tunda (end to end)', () => {
     });
 
     it('rolls back every row when one row fails', async () => {
-      const owner = await register();
+      const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
       await importDelivery(shop, [
         { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
@@ -400,7 +522,7 @@ describe('Tunda (end to end)', () => {
 
     it("never lets one shop sell another shop's stock", async () => {
       const { a } = await shopWithStock();
-      const other = await register('Other');
+      const other = await signUp('Other');
       const otherShop = inShop(other, await openShop(other, 'Other shop'));
 
       await sell(otherShop, 'paid', [{ stockItemId: a, quantity: 1 }]).expect(404);
@@ -417,7 +539,7 @@ describe('Tunda (end to end)', () => {
 
   describe('expenses', () => {
     it('reach the ledger as money out', async () => {
-      const owner = await register();
+      const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
       const expense = await shop
         .post('/api/expenses', { description: 'Rent', amount: 150000 })

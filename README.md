@@ -2,7 +2,7 @@
 
 A small, runnable retail API that goes with a blog post about **which module may depend on
 which**. It is a cut-down version of a production retail ERP, keeping only the parts the post
-talks about: users, shops, stock, procurement, sales, a ledger and expenses.
+talks about: accounts, users, shops, stock, procurement, sales, a ledger and expenses.
 
 Everything runs in Docker: the API, MySQL, and the tests.
 
@@ -20,7 +20,9 @@ Three ways for modules to work together without depending on each other in both 
 
 ```mermaid
 flowchart TD
-    shop[shop] -->|owners are users| users[users]
+    user[user] -->|belongs to accounts| account[account]
+    auth[auth] -->|signs users up and in| user
+    shop[shop] -->|its people are users| user
     sale[sale] -->|reduces stock| stock[stock]
     procurement[procurement] -->|increases stock| stock
     bulk["bulk-procurement<br/>(coordinator)"] --> stock
@@ -31,10 +33,9 @@ flowchart TD
 ```
 
 Solid arrows are imports. Dotted arrows go through `src/events/`, so the modules at either end
-never import each other. Every module also depends on `shop` (left off the diagram), and `shop`
-depends on `users`.
+never import each other. Stock, ledger and expenses also depend on `shop` (left off the diagram).
 
-### 1. One-way dependencies: sale → stock, shop → users
+### 1. One-way dependencies: sale → stock, shop → user → account
 
 A sale reduces stock, so `sale` depends on `stock`. `stock` never imports anything from `sale`:
 a stock item has no relation to sales, and the stock module would still make sense if sales were
@@ -44,11 +45,11 @@ When a question starts from a stock item but is about sales, like *"which sales 
 item?"*, the answer is a list of sales, so the sale module serves it:
 
 ```
-GET /api/stock-items/:stockItemId/sales   → src/web/shop/submodules/stock/sale/stock-item-sales.controller.ts
+GET /api/stock-items/:stockItemId/sales   → src/web/account/user/shop/stock/sale/stock-item-sales.controller.ts
 ```
 
 Creating a sale runs in one transaction
-([`sale.service.ts`](src/domain/shop/submodules/stock/sale/sale.service.ts)):
+([`sale.service.ts`](src/domain/account/user/shop/stock/sale/core/sale.service.ts)):
 
 1. create the sale,
 2. reduce the stock of each item (atomically, `quantity >= requested`, so two sales can't both
@@ -60,7 +61,7 @@ If any item is short, the whole sale rolls back, including the stock already tak
 items.
 
 The three kinds of sale share all of these steps, so they are one abstract strategy
-([`sale-creation.strategy.ts`](src/domain/shop/submodules/stock/sale/strategies/sale-creation.strategy.ts))
+([`sale-creation.strategy.ts`](src/domain/account/user/shop/stock/sale/core/strategies/sale-creation.strategy.ts))
 with three small subclasses. A factory picks one from the request's `type`:
 
 | type        | reduces stock | amount paid | publishes `SaleCompleted` |
@@ -69,13 +70,26 @@ with three small subclasses. A factory picks one from the request's `type`:
 | `credit`    | yes           | 0           | yes                       |
 | `quotation` | no            | 0           | no                        |
 
-**The same rule one level up: users come before shops.** A shop can have many owners and a user
-can own many shops, through a `user_shops` link table. Which module owns that link? The one that
-depends on the other. Shop depends on users (its owners are users); users would still make sense
-without shops. So the link's repository,
-[`user-shop.repo.ts`](src/domain/shop/user-shop.repo.ts), lives in the shop domain, exactly as the
-sale line (`sale_stock_items`) lives in the sale domain and not in stock. `UserModel` has no
-relation to shops, just as `StockItemModel` has none to sales.
+**The same rule higher up: accounts, then users, then shops.** An account is the business. A user
+can be in many accounts, and an account has many users, through a `user_accounts` link table
+that also holds the user's role (`owner` or `member`). A shop belongs to an account, and its
+people are users, through a `user_shops` link table.
+
+Which module owns each link? The one that depends on the other. Users depend on accounts, so
+[`user-account.repo.ts`](src/domain/account/user/core/user-account.repo.ts) lives in the user
+module. Shops depend on users, so [`user-shop.repo.ts`](src/domain/account/user/shop/core/user-shop.repo.ts)
+lives in the shop module, exactly as the sale line (`sale_stock_items`) lives in the sale module
+and not in stock. `AccountModel` has no relation to users, and `UserModel` has none to shops,
+just as `StockItemModel` has none to sales.
+
+**Two ways to create a user, one strategy.** A user is created by signing up (they get a new
+account and own it) or by an owner adding them to a shop (they join that account as a member).
+Both check the phone number, hash the password, save the user and put them in an account; they
+differ only in which account and which role. So they are one abstract strategy,
+[`user-creation.strategy.ts`](src/domain/account/user/core/strategies/user-creation.strategy.ts),
+with two subclasses. Unlike sales, nothing at runtime chooses between them: auth calls
+`OwnerCreationStrategy` and the shop calls `MemberCreationStrategy`, by name, so there is no
+factory.
 
 ### 2. A coordinator: bulk-procurement
 
@@ -83,7 +97,7 @@ Importing a supplier's delivery list creates any stock items that don't exist ye
 a procurement for every row. That needs both `stock` and `procurement`, and neither of them
 should know about the other's half of the job.
 
-So [`BulkProcurementService`](src/domain/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.service.ts)
+So [`BulkProcurementService`](src/domain/account/user/shop/stock/procurement/bulk-procurement/core/bulk-procurement.service.ts)
 sits above both. It decides the order of the steps; the rules stay in the modules it calls (stock
 still rejects a duplicate SKU, procurement still adds the stock). Nothing imports the coordinator.
 The whole import is one transaction: if row 7 is bad, rows 1–6 are undone too.
@@ -92,7 +106,7 @@ The whole import is one transaction: if row 7 is bad, rows 1–6 are undone too.
 
 When a sale completes, the ledger records the money. The sale doesn't need to wait for that, and
 it shouldn't know the ledger exists. So `SaleService` publishes a `SaleCompletedEvent` and the
-[ledger listener](src/domain/shop/submodules/ledger/ledger.listener.ts) handles it.
+[ledger listener](src/domain/account/user/shop/ledger/core/ledger.listener.ts) handles it.
 
 - **Events live in [`src/events/`](src/events), outside `domain/`.** The publisher and the
   listener share only the event class, never each other's modules.
@@ -108,18 +122,31 @@ Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money 
 
 ---
 
-## Signing in, shops, and responses
+## Accounts, signing in, shops, and responses
 
+- **Users are known by their phone number**, in international format (`+256772000001`). No two
+  users share one: signing up, or being added to a shop, with a number that's taken answers
+  **409**, however the number is written.
+- **Signing up** (`POST /api/auth/signup`) creates the user and a new account they own, and the
+  token it returns is already for that account.
+- **Signing in** (`POST /api/auth/login`) returns a token that isn't for any account yet, and the
+  accounts you're in. **`POST /api/auth/select-account`** returns a token for one of them, carrying
+  your role in it. This is how osebo does it: the account is in the token, not in a header.
+- **A user can be in many accounts.** `POST /api/accounts` opens another one, which you own.
 - **Every route needs a signed-in caller** (`Authorization: Bearer <token>`) unless it is marked
-  `@Public()`. Only `/health`, `/auth/register` and `/auth/login` are. The guard that checks this,
+  `@Public()`. Only `/health`, `/auth/signup` and `/auth/login` are. The guard that checks this,
   [`AuthGuard`](src/web/auth/auth.guard.ts), is registered for every route in `app.module.ts`.
+- **Routes inside an account use [`AccountGuard`](src/web/account/account.guard.ts).** It needs a
+  token that has chosen an account (otherwise **403**), and enforces `@AccountRoles('owner')`:
+  only owners open shops and add people.
+- **Shop routes also need an `x-shop` header.** [`ShopGuard`](src/web/account/user/shop/shop.guard.ts)
+  runs `AccountGuard` first, then checks the shop is in that account and the caller works in it.
+  A shop you can't reach answers 404, the same as one that doesn't exist.
+- **Whoever opens a shop works in it.** An owner adds people with
+  `POST /api/shops/:id/users` (phone, name, first password): that creates a new user, a member of
+  the account, working in that shop. They sign in with that phone and password.
 - **Access tokens** are JWTs signed with `JWT_SECRET`, valid for a day. Passwords are hashed with
   scrypt from Node's own `crypto`.
-- **Shop routes also need an `x-shop` header.** [`ShopGuard`](src/web/shop/shop.guard.ts) checks
-  that the caller is one of that shop's owners. A shop you don't own answers 404, the same as one
-  that doesn't exist.
-- **Whoever opens a shop is its first owner**, and any owner can add another by the email they
-  registered with: `POST /api/shops/:id/owners`.
 - **Every successful response has the same shape**, added by
   [`SuccessResponseInterceptor`](src/web/success-response.interceptor.ts):
 
@@ -129,6 +156,12 @@ Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money 
 
   A route sets its message with `@ResponseMessage('…')`; otherwise it is
   `"Operation successful"`. Errors are not wrapped: they keep `{ statusCode, error, message }`.
+- **Errors**: the domain throws errors in business terms, and
+  [`DomainErrorFilter`](src/web/domain-error.filter.ts) turns them into status codes. Under it,
+  [`DatabaseErrorFilter`](src/web/database-error.filter.ts) is a safety net for constraints the
+  database enforced but no repository turned into a domain error: a duplicate becomes 409, a
+  missing or still-used reference 422 or 409, a value that doesn't fit 422, without sending SQL or
+  values to the client, and it logs a warning so the missing domain error gets noticed.
 
 ---
 
@@ -137,62 +170,76 @@ Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money 
 ```
 src/
 ├── main.ts                      # starts the transactional context, then Nest
-├── app.module.ts                # global guard, interceptor, filter and pipe
+├── app.module.ts                # global guard, interceptor, filters and pipe
 ├── config/                      # database and JWT options, the TypeORM CLI data source
 ├── migrations/                  # generated from the models
 ├── model/                       # TypeORM entities (*.model.ts)
+├── database/                    # MySQL error codes, for repositories and DatabaseErrorFilter
 ├── events/                      # event classes, shared by publishers and listeners
 ├── domain/                      # the business rules: services, repositories, errors
 │   ├── domain.error.ts          # NotFound / Conflict / Invalid / Unauthenticated base errors
-│   ├── auth/                    # users, passwords, access tokens
-│   └── shop/
-│       ├── shop.service.ts
-│       ├── user-shop.repo.ts    # who owns which shop (shop depends on users)
-│       └── submodules/
-│           ├── stock/
-│           │   ├── stock.service.ts
-│           │   ├── stock.repo.ts
-│           │   ├── procurement/
-│           │   │   ├── procurement.service.ts
-│           │   │   └── bulk-procurement/        # the coordinator
-│           │   └── sale/
-│           │       ├── sale.service.ts
-│           │       ├── strategies/              # paid, credit, quotation
-│           │       └── factories/
-│           ├── ledger/                          # listens for events
-│           └── expenses/
+│   └── account/
+│       ├── core/                # accounts
+│       └── user/
+│           ├── core/            # users, phones, passwords, who is in which account,
+│           │   └── strategies/  #   and the two ways to create a user
+│           ├── auth/            # sign-up, sign-in, choosing an account, access tokens
+│           └── shop/
+│               ├── core/        # shops, and who works in which shop
+│               ├── stock/
+│               │   ├── core/
+│               │   ├── procurement/
+│               │   │   ├── core/
+│               │   │   └── bulk-procurement/
+│               │   │       └── core/            # the coordinator
+│               │   └── sale/
+│               │       └── core/                # strategies/ (paid, credit, quotation), factories/
+│               ├── ledger/
+│               │   └── core/                    # listens for events
+│               └── expenses/
+│                   └── core/
 └── web/                         # HTTP: controllers, DTOs, Nest modules, in the same tree as domain/
     ├── domain-error.filter.ts   # NotFound → 404, Conflict → 409, Invalid → 422, Unauthenticated → 401
+    ├── database-error.filter.ts # the safety net under it
     ├── success-response.interceptor.ts   # { success, message, data }
     ├── health/
-    ├── auth/                    # register, login, AuthGuard, @Public(), @CurrentUser()
-    └── shop/
-        ├── shop.module.ts
-        ├── shop.guard.ts        # the x-shop guard: is the caller an owner?
-        └── submodules/
-            ├── stock/
-            │   ├── stock.module.ts
-            │   ├── procurement/
-            │   │   └── bulk-procurement/
-            │   └── sale/
-            ├── ledger/
-            └── expenses/
+    ├── auth/                    # AuthGuard (every route), @Public(), @CurrentUser()
+    └── account/
+        ├── account.module.ts
+        ├── account.guard.ts     # the token must have chosen an account; @AccountRoles
+        └── user/
+            ├── user.module.ts
+            ├── auth/            # signup, login, select-account, me
+            └── shop/
+                ├── shop.module.ts
+                ├── shop.guard.ts            # x-shop: in this account, and you work in it?
+                ├── stock/
+                │   ├── procurement/
+                │   │   └── bulk-procurement/
+                │   └── sale/
+                ├── ledger/
+                └── expenses/
 ```
 
 **The tree is the dependency rule: a module may depend only on its ancestors, never on its
-children or its siblings.** Sale sits under stock because it depends on stock; stock can't see
-sale. Bulk-procurement sits under procurement, and both things it uses (procurement and stock)
-are above it. The one way across the tree is `src/events/`.
+children or its siblings.** User sits under account because users belong to accounts; the account
+can't see users. Auth and shop both sit under user: each depends on users, and neither knows the
+other. Sale sits under stock because it depends on stock. Bulk-procurement sits under
+procurement, and both things it uses (procurement and stock) are above it. The one way across the
+tree is `src/events/`.
 
-`auth` is the root the tree hangs from: shop depends on it (a shop's owners are users), and it
-depends on nothing of Tunda's. It sits beside `shop` in the folders rather than above it, to keep
-the paths short.
+**In `domain/`, a module is a folder holding `core/` and its child modules, side by side.**
+`core/` holds the module's own services, repositories and errors, so a module's own files never
+mix with the modules that depend on it. Auth is the exception: its service and errors sit
+directly in `auth/`.
 
 `web/` repeats the same tree, so each Nest module imports only the modules above it. A module
-importing one of its children would be a cycle waiting to happen.
+importing one of its children would be a cycle waiting to happen. `web/auth/` holds only what
+every route needs (the global `AuthGuard` and its decorators); the auth module itself is under
+the user.
 
-`domain/` knows nothing about HTTP. Its services throw domain errors, and
-[`domain-error.filter.ts`](src/web/domain-error.filter.ts) turns them into status codes.
+`domain/` knows nothing about HTTP. Its services throw domain errors, and the filters in `web/`
+turn them into status codes.
 
 ---
 
@@ -209,7 +256,7 @@ This starts MySQL 8.0 and the API. The API runs every pending migration when it 
 | What        | Where                                                          |
 | ----------- | -------------------------------------------------------------- |
 | API         | <http://localhost:3000/api>                                    |
-| Swagger UI  | <http://localhost:3000/docs> (register, then **Authorize** with the token and a shop id) |
+| Swagger UI  | <http://localhost:3000/docs> (sign up, then **Authorize** with the token and a shop id) |
 | Health      | <http://localhost:3000/api/health>                             |
 | MySQL       | `localhost:3308`, user `root`, password `tunda`, database `tunda` |
 
@@ -218,6 +265,10 @@ it. The compose file has a development `JWT_SECRET`; set your own anywhere that 
 
 Stop it with `docker compose down`, or `docker compose down -v` to delete the data too.
 
+If you ran an earlier version of Tunda (users signed in by email), start from an empty database
+with `docker compose down -v`: the migration that moves users to phone numbers can't keep users
+that have none.
+
 ### Try it
 
 These commands use [`jq`](https://jqlang.org) to keep the token and ids.
@@ -225,14 +276,18 @@ These commands use [`jq`](https://jqlang.org) to keep the token and ids.
 ```bash
 API=http://localhost:3000/api
 JSON='content-type: application/json'
+ROSE_PHONE="+2567720$RANDOM"
+JOSEPH_PHONE="+2567721$RANDOM"
 
-# Register, and keep the access token
-TOKEN=$(curl -s -X POST $API/auth/register -H "$JSON" \
-  -d "{\"email\":\"rose-$RANDOM@example.com\",\"name\":\"Rose\",\"password\":\"correct horse battery\"}" \
-  | jq -r .data.accessToken)
+# Sign up: Rose gets a new account she owns, and a token already for it
+SIGNUP=$(curl -s -X POST $API/auth/signup -H "$JSON" \
+  -d "{\"phone\":\"$ROSE_PHONE\",\"name\":\"Rose\",\"password\":\"correct horse battery\",\"accountName\":\"Nakato Traders\"}")
+echo "$SIGNUP" | jq '{message, account: .data.account}'
+TOKEN=$(echo "$SIGNUP" | jq -r .data.accessToken)
+ACCOUNT=$(echo "$SIGNUP" | jq -r .data.account.id)
 AUTH="authorization: Bearer $TOKEN"
 
-# Open a shop: Rose is its first owner
+# Open a shop in the account: Rose works in it
 SHOP=$(curl -s -X POST $API/shops -H "$AUTH" -H "$JSON" -d '{"name":"Corner shop"}' | jq -r .data.id)
 
 # Import a delivery: creates both items and records three procurements (the coordinator)
@@ -273,13 +328,24 @@ curl -s -X POST $API/expenses -H "$AUTH" -H "x-shop: $SHOP" -H "$JSON" \
 # The ledger heard about the paid sale and the expense through events, not the quotation
 curl -s $API/ledger -H "$AUTH" -H "x-shop: $SHOP" | jq '.data | {balance, entries: (.entries | map({source, amount, description}))}'
 
-# A second owner: Joseph registers, and Rose adds him to the shop by email
-JOSEPH_EMAIL="joseph-$RANDOM@example.com"
-JOSEPH=$(curl -s -X POST $API/auth/register -H "$JSON" \
-  -d "{\"email\":\"$JOSEPH_EMAIL\",\"name\":\"Joseph\",\"password\":\"another good password\"}" \
-  | jq -r .data.accessToken)
-curl -s -X POST $API/shops/$SHOP/owners -H "$AUTH" -H "$JSON" -d "{\"email\":\"$JOSEPH_EMAIL\"}" | jq '{message}'
+# Rose adds Joseph to the shop: a new user, a member of her account
+curl -s -X POST $API/shops/$SHOP/users -H "$AUTH" -H "$JSON" \
+  -d "{\"phone\":\"$JOSEPH_PHONE\",\"name\":\"Joseph\",\"password\":\"joseph first pass\"}" | jq '{message, data}'
+
+# Adding that phone number again, or Rose's, is a conflict (409)
+curl -s -X POST $API/shops/$SHOP/users -H "$AUTH" -H "$JSON" \
+  -d "{\"phone\":\"$ROSE_PHONE\",\"name\":\"Rose again\",\"password\":\"another password\"}" | jq
+
+# Joseph signs in, picks Rose's account, and sees the shop
+LOGIN=$(curl -s -X POST $API/auth/login -H "$JSON" \
+  -d "{\"phone\":\"$JOSEPH_PHONE\",\"password\":\"joseph first pass\"}")
+echo "$LOGIN" | jq '.data.accounts'
+JOSEPH=$(curl -s -X POST $API/auth/select-account -H "authorization: Bearer $(echo "$LOGIN" | jq -r .data.accessToken)" \
+  -H "$JSON" -d "{\"accountId\":\"$ACCOUNT\"}" | jq -r .data.accessToken)
 curl -s $API/shops -H "authorization: Bearer $JOSEPH" | jq '.data | map(.name)'
+
+# Joseph is a member, so he can't open shops (403)
+curl -s -X POST $API/shops -H "authorization: Bearer $JOSEPH" -H "$JSON" -d '{"name":"Mine"}' | jq '{statusCode, message}'
 ```
 
 ---
@@ -296,12 +362,14 @@ migration first, and refuse to run against a database whose name doesn't end in 
 
 - **Unit tests** (`src/**/test/*.spec.ts`): each sale strategy, the strategy factory, the sale
   service (publishes `SaleCompleted` only for completed sales), the bulk-procurement coordinator,
-  the ledger, password hashing, sign-up and sign-in, the shop's owners, `AuthGuard`, `ShopGuard`,
-  and the success envelope.
+  the ledger, both user-creation strategies, phone numbers, password hashing, sign-up, sign-in
+  and choosing an account, accounts and their users, shops and their users, `AuthGuard`,
+  `AccountGuard`, `ShopGuard`, the database error filter, and the success envelope.
 - **End-to-end tests** ([`test/app.e2e-spec.ts`](test/app.e2e-spec.ts)): the whole app over HTTP
-  on real MySQL. They cover signing in, rollbacks, two concurrent sales of the last unit (one
-  wins, one gets 409), the ledger hearing about committed sales only, a second owner reaching a
-  shop, and nobody reaching a shop they don't own.
+  on real MySQL. They cover signing up and in, choosing an account, a user in two accounts, a
+  taken phone number (409), owners and members, rollbacks, two concurrent sales of the last unit
+  (one wins, one gets 409), the ledger hearing about committed sales only, and nobody reaching a
+  shop outside their account or that they don't work in.
 
 ### Without Docker for the app
 
@@ -330,7 +398,10 @@ however deep, joins that transaction without being passed a transaction object.
 - `BulkProcurementService.import` is `@Transactional()` and calls
   `ProcurementService.receive`, which is also `@Transactional()`. The inner one joins the outer
   transaction, so one bad row rolls back the whole import.
-- `ShopService.open` creates the shop and its first owner in one transaction.
+- Creating a user (`UserCreationStrategy.create`) saves the user and their place in an account,
+  and for a sign-up the account itself, in one transaction. `ShopService.addUser` wraps that and
+  the user's place in the shop in one more, so a failure leaves no half-added user.
+- `ShopService.open` creates the shop and puts its opener in it in one transaction.
 - `runOnTransactionCommit` delays publishing an event until the commit has happened.
 
 ## Migrations
@@ -344,12 +415,21 @@ pnpm migration:generate src/migrations/DescribeTheChange
 pnpm migration:run
 pnpm migration:revert   # check that down() works
 pnpm migration:run
+pnpm typeorm schema:log # "Your schema is up to date" means no drift
 ```
+
+Read the generated SQL before running it. TypeORM's MySQL driver has a quirk: when it adds a
+unique column to an existing table, it adds its own auto-named unique index as well as the one
+the model names, and the next `schema:log` then wants to drop the extra one.
+`AddAccountsAndUserPhones` hit this, and its two `IDX_…` lines were deleted before it was run.
 
 ## What this demo leaves out
 
-- **Most of real auth**: refresh tokens, email verification, password reset, and roles. Every
-  owner can do everything in their shop, and owners can't be removed yet.
+- **Most of real auth**: refresh tokens, phone verification, password reset, changing roles, and
+  removing people. A role in the token stays until the token expires.
+- **Adding an existing user to another account.** Adding someone to a shop always creates a new
+  user, so a phone number that's already registered is refused (409). A user gets into more than
+  one account by opening one.
 - **Reliable event delivery.** Events are in-process. If the process stops between a sale
   committing and the ledger writing, that ledger entry is lost.
 - **Most of an ERP**: customers, payments against credit sales, returns, reports, and so on.

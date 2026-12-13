@@ -3,10 +3,10 @@ import { ShopModel } from './shop.model';
 import { UserModel } from './user.model';
 import { UuidColumn } from './uuid-column';
 
-// One owner of one shop. A shop can have many owners, and a user can own many
-// shops. This is the link between user and shop, and it belongs to the shop:
-// shop depends on users, users know nothing about shops (just as a sale line
-// belongs to the sale, not to the stock item).
+// One user working in one shop. A shop has many users and a user can work in
+// many shops. This is the link between user and shop, and it belongs to the
+// shop: shops depend on users, users know nothing about shops (just as a sale
+// line belongs to the sale, not to the stock item).
 @Entity('user_shops')
 @Unique('uq_user_shops_user_shop', ['userId', 'shopId'])
 export class UserShopModel {
@@ -16,7 +16,7 @@ export class UserShopModel {
   @UuidColumn()
   shopId: string;
 
-  @ManyToOne(() => ShopModel, (shop) => shop.owners, { onDelete: 'CASCADE' })
+  @ManyToOne(() => ShopModel, (shop) => shop.users, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'shopId' })
   shop?: ShopModel;
 
@@ -27,7 +27,7 @@ export class UserShopModel {
   @JoinColumn({ name: 'userId' })
   user?: UserModel;
 
-  // When this user became an owner.
+  // When this user joined the shop.
   @CreateDateColumn()
   createdAt: Date;
 }

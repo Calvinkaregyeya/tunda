@@ -1,5 +1,7 @@
-import { Column, CreateDateColumn, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { AccountModel } from './account.model';
 import type { UserShopModel } from './user-shop.model';
+import { UuidColumn } from './uuid-column';
 
 @Entity('shops')
 export class ShopModel {
@@ -9,10 +11,17 @@ export class ShopModel {
   @Column({ length: 120 })
   name: string;
 
-  // The users who own the shop. Only they can reach its data. A user has no
-  // relation back: users come before shops and know nothing about them.
+  // The account the shop belongs to.
+  @UuidColumn()
+  accountId: string;
+
+  @ManyToOne(() => AccountModel, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'accountId' })
+  account?: AccountModel;
+
+  // The users who work in the shop. Only they can reach its data.
   @OneToMany('UserShopModel', 'shop')
-  owners?: UserShopModel[];
+  users?: UserShopModel[];
 
   @CreateDateColumn()
   createdAt: Date;

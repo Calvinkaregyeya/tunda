@@ -1,15 +1,17 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { InvalidTokenError } from '../../../domain/auth/auth.errors';
-import { AuthService } from '../../../domain/auth/auth.service';
+import { InvalidTokenError } from '../../../domain/account/user/auth/auth.errors';
+import { AuthService } from '../../../domain/account/user/auth/auth.service';
 import { AuthGuard } from '../auth.guard';
 
 describe('AuthGuard', () => {
+  const rose = { id: 'rose', phone: '+256772000001', accountId: null, accountRole: null };
+
   function setup(isPublic: boolean) {
     const authService = {
       verifyToken: jest.fn(async (token: string) => {
         if (token !== 'good-token') throw new InvalidTokenError();
-        return { id: 'rose', email: 'rose@example.com' };
+        return rose;
       }),
     };
     const reflector = { getAllAndOverride: jest.fn().mockReturnValue(isPublic) };
@@ -43,7 +45,7 @@ describe('AuthGuard', () => {
     const { context, request } = contextWith('Bearer good-token');
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(request.user).toEqual({ id: 'rose', email: 'rose@example.com' });
+    expect(request.user).toEqual(rose);
   });
 
   it('rejects a request without a bearer token', async () => {

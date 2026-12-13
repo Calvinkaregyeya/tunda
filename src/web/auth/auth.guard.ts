@@ -1,8 +1,8 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
-import type { AuthUser } from '../../domain/auth/auth-user';
-import { AuthService } from '../../domain/auth/auth.service';
+import { AuthService } from '../../domain/account/user/auth/auth.service';
+import type { AuthUser } from '../../domain/account/user/core/auth-user';
 import { IS_PUBLIC_KEY } from './public.decorator';
 
 export type AuthRequest = Request & { user: AuthUser };
