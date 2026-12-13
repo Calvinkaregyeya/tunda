@@ -7,7 +7,7 @@ import { ShopGuard } from '../../../shop.guard';
 // The URL starts with the stock item, but it returns sales, so it lives in the
 // sale module. Stock still knows nothing about sales.
 @ApiTags('sales')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('stock-items/:stockItemId/sales')
 export class StockItemSalesController {

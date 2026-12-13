@@ -14,9 +14,14 @@ async function bootstrap() {
   const docs = new DocumentBuilder()
     .setTitle('Tunda API')
     .setDescription('A small retail ERP: shops, stock, procurement, sales and a ledger.')
+    .addBearerAuth()
     .addApiKey({ type: 'apiKey', name: 'x-shop', in: 'header' }, 'x-shop')
+    // Every route needs the bearer token; shop routes add x-shop on top.
+    .addSecurityRequirements('bearer')
     .build();
-  SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, docs));
+  SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, docs), {
+    swaggerOptions: { persistAuthorization: true },
+  });
 
   await app.listen(Number(process.env.PORT ?? 3000));
 }

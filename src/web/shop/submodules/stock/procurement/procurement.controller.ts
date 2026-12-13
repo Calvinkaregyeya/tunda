@@ -4,9 +4,10 @@ import { ProcurementService } from '../../../../../domain/shop/submodules/stock/
 import { ShopId } from '../../../shop-id.decorator';
 import { ShopGuard } from '../../../shop.guard';
 import { ReceiveStockDto } from './dto/receive-stock.dto';
+import { ResponseMessage } from '../../../../response-message.decorator';
 
 @ApiTags('procurement')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('procurements')
 export class ProcurementController {
@@ -14,6 +15,7 @@ export class ProcurementController {
 
   // Stock only comes in through a procurement.
   @Post()
+  @ResponseMessage('Stock received')
   receive(@Body() dto: ReceiveStockDto, @ShopId() shopId: string) {
     return this.procurementService.receive(shopId, dto);
   }

@@ -4,15 +4,17 @@ import { SaleService } from '../../../../../domain/shop/submodules/stock/sale/sa
 import { ShopId } from '../../../shop-id.decorator';
 import { ShopGuard } from '../../../shop.guard';
 import { CreateSaleDto } from './dto/create-sale.dto';
+import { ResponseMessage } from '../../../../response-message.decorator';
 
 @ApiTags('sales')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('sales')
 export class SaleController {
   constructor(private readonly saleService: SaleService) {}
 
   @Post()
+  @ResponseMessage('Sale created')
   create(@Body() dto: CreateSaleDto, @ShopId() shopId: string) {
     return this.saleService.create(shopId, dto);
   }

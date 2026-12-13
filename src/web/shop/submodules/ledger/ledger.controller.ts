@@ -5,7 +5,7 @@ import { ShopId } from '../../shop-id.decorator';
 import { ShopGuard } from '../../shop.guard';
 
 @ApiTags('ledger')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('ledger')
 export class LedgerController {

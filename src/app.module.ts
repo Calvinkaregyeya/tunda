@@ -1,5 +1,5 @@
 import { Module, ValidationPipe } from '@nestjs/common';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -8,6 +8,8 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
+import { AuthGuard } from './web/auth/auth.guard';
+import { AuthModule } from './web/auth/auth.module';
 import { BulkProcurementModule } from './web/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.module';
 import { DomainErrorFilter } from './web/domain-error.filter';
 import { ExpenseModule } from './web/shop/submodules/expenses/expense.module';
@@ -17,6 +19,7 @@ import { ProcurementModule } from './web/shop/submodules/stock/procurement/procu
 import { SaleModule } from './web/shop/submodules/stock/sale/sale.module';
 import { ShopModule } from './web/shop/shop.module';
 import { StockModule } from './web/shop/submodules/stock/stock.module';
+import { SuccessResponseInterceptor } from './web/success-response.interceptor';
 
 @Module({
   imports: [
@@ -34,6 +37,7 @@ import { StockModule } from './web/shop/submodules/stock/stock.module';
     // In-process events: sale publishes SaleCompleted, ledger listens.
     EventEmitterModule.forRoot(),
     HealthModule,
+    AuthModule,
     ShopModule,
     ExpenseModule,
     StockModule,
@@ -43,6 +47,10 @@ import { StockModule } from './web/shop/submodules/stock/stock.module';
     LedgerModule,
   ],
   providers: [
+    // Every route needs a signed-in caller unless it's marked @Public().
+    { provide: APP_GUARD, useClass: AuthGuard },
+    // Every successful response is { success, message, data }.
+    { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
     { provide: APP_FILTER, useClass: DomainErrorFilter },
     {
       provide: APP_PIPE,

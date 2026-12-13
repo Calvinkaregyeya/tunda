@@ -4,9 +4,10 @@ import { StockService } from '../../../../domain/shop/submodules/stock/stock.ser
 import { ShopId } from '../../shop-id.decorator';
 import { ShopGuard } from '../../shop.guard';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
+import { ResponseMessage } from '../../../response-message.decorator';
 
 @ApiTags('stock')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('stock-items')
 export class StockController {
@@ -14,6 +15,7 @@ export class StockController {
 
   // Creates the item with no stock. Stock comes in through a procurement.
   @Post()
+  @ResponseMessage('Stock item created')
   create(@Body() dto: CreateStockItemDto, @ShopId() shopId: string) {
     return this.stockService.create({ ...dto, shopId });
   }

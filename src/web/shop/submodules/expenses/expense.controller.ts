@@ -4,15 +4,17 @@ import { ExpenseService } from '../../../../domain/shop/submodules/expenses/expe
 import { ShopId } from '../../shop-id.decorator';
 import { ShopGuard } from '../../shop.guard';
 import { RecordExpenseDto } from './dto/record-expense.dto';
+import { ResponseMessage } from '../../../response-message.decorator';
 
 @ApiTags('expenses')
-@ApiSecurity('x-shop')
+@ApiSecurity({ bearer: [], 'x-shop': [] })
 @UseGuards(ShopGuard)
 @Controller('expenses')
 export class ExpenseController {
   constructor(private readonly expenseService: ExpenseService) {}
 
   @Post()
+  @ResponseMessage('Expense recorded')
   record(@Body() dto: RecordExpenseDto, @ShopId() shopId: string) {
     return this.expenseService.record(shopId, dto.description, dto.amount);
   }
