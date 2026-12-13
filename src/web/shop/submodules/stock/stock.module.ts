@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { StockItemRepository } from '../../domain/shop/submodules/stock/stock.repo';
-import { StockService } from '../../domain/shop/submodules/stock/stock.service';
-import { StockItemModel } from '../../model';
-import { ShopModule } from '../shop/shop.module';
+import { StockItemRepository } from '../../../../domain/shop/submodules/stock/stock.repo';
+import { StockService } from '../../../../domain/shop/submodules/stock/stock.service';
+import { StockItemModel } from '../../../../model';
+import { ShopModule } from '../../shop.module';
 import { StockController } from './stock.controller';
 
 // Stock depends on the shop. It exports its repository so sale and procurement

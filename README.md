@@ -42,7 +42,7 @@ When a question starts from a stock item but is about sales, like *"which sales 
 item?"*, the answer is a list of sales, so the sale module serves it:
 
 ```
-GET /api/stock-items/:stockItemId/sales   → src/web/sale/stock-item-sales.controller.ts
+GET /api/stock-items/:stockItemId/sales   → src/web/shop/submodules/stock/sale/stock-item-sales.controller.ts
 ```
 
 Creating a sale runs in one transaction
@@ -125,11 +125,29 @@ src/
 │           │       └── factories/
 │           ├── ledger/                          # listens for events
 │           └── expenses/
-└── web/                         # HTTP: controllers, DTOs, Nest modules, the x-shop guard
-    ├── shop/  stock/  procurement/  bulk-procurement/
-    ├── sale/  ledger/  expenses/  health/
-    └── domain-error.filter.ts   # NotFound → 404, Conflict → 409, Invalid → 422
+└── web/                         # HTTP: controllers, DTOs, Nest modules, in the same tree as domain/
+    ├── domain-error.filter.ts   # NotFound → 404, Conflict → 409, Invalid → 422
+    ├── health/
+    └── shop/
+        ├── shop.module.ts
+        ├── shop.guard.ts        # the x-shop guard
+        └── submodules/
+            ├── stock/
+            │   ├── stock.module.ts
+            │   ├── procurement/
+            │   │   └── bulk-procurement/
+            │   └── sale/
+            ├── ledger/
+            └── expenses/
 ```
+
+**The tree is the dependency rule: a module may depend only on its ancestors, never on its
+children or its siblings.** Sale sits under stock because it depends on stock; stock
+can't see sale. Bulk-procurement sits under procurement, and both things it uses (procurement and
+stock) are above it. The one way across the tree is `src/events/`.
+
+`web/` repeats the same tree, so each Nest module imports only the modules above it. A module
+importing one of its children would be a cycle waiting to happen.
 
 `domain/` knows nothing about HTTP. Its services throw domain errors, and
 [`domain-error.filter.ts`](src/web/domain-error.filter.ts) turns them into status codes.

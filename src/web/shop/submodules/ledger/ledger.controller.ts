@@ -1,8 +1,8 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { LedgerService } from '../../domain/shop/submodules/ledger/ledger.service';
-import { ShopId } from '../shop/shop-id.decorator';
-import { ShopGuard } from '../shop/shop.guard';
+import { LedgerService } from '../../../../domain/shop/submodules/ledger/ledger.service';
+import { ShopId } from '../../shop-id.decorator';
+import { ShopGuard } from '../../shop.guard';
 
 @ApiTags('ledger')
 @ApiSecurity('x-shop')

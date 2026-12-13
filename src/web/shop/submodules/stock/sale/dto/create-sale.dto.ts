@@ -9,7 +9,7 @@ import {
   IsUUID,
   ValidateNested,
 } from 'class-validator';
-import { SALE_TYPES, type SaleType } from '../../../model';
+import { SALE_TYPES, type SaleType } from '../../../../../../model';
 
 export class SaleItemDto {
   @IsUUID()

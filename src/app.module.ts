@@ -8,15 +8,15 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
-import { BulkProcurementModule } from './web/bulk-procurement/bulk-procurement.module';
+import { BulkProcurementModule } from './web/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.module';
 import { DomainErrorFilter } from './web/domain-error.filter';
-import { ExpenseModule } from './web/expenses/expense.module';
+import { ExpenseModule } from './web/shop/submodules/expenses/expense.module';
 import { HealthModule } from './web/health/health.module';
-import { LedgerModule } from './web/ledger/ledger.module';
-import { ProcurementModule } from './web/procurement/procurement.module';
-import { SaleModule } from './web/sale/sale.module';
+import { LedgerModule } from './web/shop/submodules/ledger/ledger.module';
+import { ProcurementModule } from './web/shop/submodules/stock/procurement/procurement.module';
+import { SaleModule } from './web/shop/submodules/stock/sale/sale.module';
 import { ShopModule } from './web/shop/shop.module';
-import { StockModule } from './web/stock/stock.module';
+import { StockModule } from './web/shop/submodules/stock/stock.module';
 
 @Module({
   imports: [

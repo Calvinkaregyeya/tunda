@@ -1,8 +1,8 @@
 import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { BulkProcurementService } from '../../domain/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.service';
-import { ShopId } from '../shop/shop-id.decorator';
-import { ShopGuard } from '../shop/shop.guard';
+import { BulkProcurementService } from '../../../../../../domain/shop/submodules/stock/procurement/bulk-procurement/bulk-procurement.service';
+import { ShopId } from '../../../../shop-id.decorator';
+import { ShopGuard } from '../../../../shop.guard';
 import { BulkProcurementDto } from './dto/bulk-procurement.dto';
 
 @ApiTags('procurement')

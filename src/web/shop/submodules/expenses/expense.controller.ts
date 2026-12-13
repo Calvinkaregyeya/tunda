@@ -1,8 +1,8 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { ExpenseService } from '../../domain/shop/submodules/expenses/expense.service';
-import { ShopId } from '../shop/shop-id.decorator';
-import { ShopGuard } from '../shop/shop.guard';
+import { ExpenseService } from '../../../../domain/shop/submodules/expenses/expense.service';
+import { ShopId } from '../../shop-id.decorator';
+import { ShopGuard } from '../../shop.guard';
 import { RecordExpenseDto } from './dto/record-expense.dto';
 
 @ApiTags('expenses')
