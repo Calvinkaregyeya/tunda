@@ -33,13 +33,4 @@ export class LedgerRepository {
   findAll(shopId: string): Promise<LedgerEntryModel[]> {
     return this.model.find({ where: { shopId }, order: { createdAt: 'DESC' } });
   }
-
-  async balance(shopId: string): Promise<number> {
-    const row = await this.model
-      .createQueryBuilder('entry')
-      .select('COALESCE(SUM(entry.amount), 0)', 'balance')
-      .where('entry.shopId = :shopId', { shopId })
-      .getRawOne<{ balance: string }>();
-    return Number(row?.balance ?? 0);
-  }
 }

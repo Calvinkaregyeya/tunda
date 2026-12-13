@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { LedgerEntryModel } from '../../../../model';
+import { round2 } from '../../../money';
 import { NewLedgerEntry, LedgerRepository } from './ledger.repo';
 
 export interface Ledger {
@@ -15,11 +16,12 @@ export class LedgerService {
     return this.ledgerRepository.record(entry);
   }
 
+  // The balance is added up from the entries returned with it, so the two
+  // always agree. (Two separate queries could each see a different moment: an
+  // entry recorded by the listener in between would be listed but not counted.)
   async get(shopId: string): Promise<Ledger> {
-    const [balance, entries] = await Promise.all([
-      this.ledgerRepository.balance(shopId),
-      this.ledgerRepository.findAll(shopId),
-    ]);
+    const entries = await this.ledgerRepository.findAll(shopId);
+    const balance = round2(entries.reduce((sum, entry) => sum + entry.amount, 0));
     return { balance, entries };
   }
 }
