@@ -29,6 +29,7 @@ flowchart TD
     bulk --> procurement
     bulk -->|reads the delivery file| integrations[("src/integrations<br/>spreadsheet reader")]
     sale -. SaleCompleted .-> events[("src/events")]
+    procurement -. ProcurementCompleted .-> events
     expenses[expenses] -. ExpenseRecorded .-> events
     ledger[ledger] -. subscribes .-> events
 ```
@@ -136,10 +137,21 @@ It decides the order of the steps, and the rules stay where they belong:
   the shop comes back as it is, and a new one needs a name and a selling price.
   `POST /stock-items` still refuses a duplicate SKU.
 - **Receiving the stock** is procurement's (`ProcurementService.receive`): it refuses a quantity
-  that isn't above 0, which would otherwise take stock out, and adds the rest to the item.
+  that isn't above 0, which would otherwise take stock out, adds the rest to the item, and
+  publishes a `ProcurementCompletedEvent` for after the commit.
+
+```ts
+// ProcurementService, inside the import's transaction
+this.events.publishAfterCommit(
+  new ProcurementCompletedEvent(shopId, procurement.id, item.id, procurement.quantity, procurement.totalCost),
+);
+```
 
 Nothing imports the coordinator. The whole import is one transaction: if row 7 is bad, rows 1–6
-are undone too.
+are undone too, and so are their events. Each row's event waits for the import to commit, so a
+rolled-back import publishes nothing. The coordinator doesn't publish anything itself: receiving
+stock is procurement's, so its event is too, and a single `POST /procurements` publishes the same
+event.
 
 ### 3. Events: sale → ledger, through publish/subscribe
 
@@ -184,6 +196,11 @@ async onSaleCompleted(event: SaleCompletedEvent) { ... }
   it to an outbox table in the same transaction and publish from there.
 
 Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money out.
+
+Procurement publishes `ProcurementCompletedEvent` the same way, and nothing subscribes to it yet.
+That's the point of publishing: procurement doesn't know or care who listens, so a module that
+wants to hear about deliveries later (paying suppliers, say) subscribes without procurement
+changing.
 
 ---
 
@@ -435,7 +452,7 @@ migration first, and refuse to run against a database whose name doesn't end in 
 - **Unit tests** (`src/**/test/*.spec.ts`): each sale strategy, the strategy factory, the sale
   service (publishes `SaleCompleted` only for completed sales), the bulk-procurement coordinator,
   the spreadsheet reader (real `.xlsx` and `.csv` files built in memory), finding or creating a
-  stock item, receiving stock, the ledger and that it hears its events through the bus, the event
+  stock item, receiving stock (and publishing `ProcurementCompleted`), the ledger and that it hears its events through the bus, the event
   bus and `@Subscribe()` wiring, both user-creation strategies, phone numbers, password hashing,
   sign-up, sign-in and choosing an account, accounts and their users, shops and their users,
   `AuthGuard`, `AccountGuard`, `ShopGuard`, the database and integration error filters, and the
@@ -443,7 +460,8 @@ migration first, and refuse to run against a database whose name doesn't end in 
 - **End-to-end tests** ([`test/app.e2e-spec.ts`](test/app.e2e-spec.ts)): the whole app over HTTP
   on real MySQL. They cover signing up and in, choosing an account, a user in two accounts, a
   taken phone number (409), owners and members, importing a delivery from `.csv` and `.xlsx`
-  uploads, rollbacks, two concurrent sales of the last unit (one wins, one gets 409), the ledger hearing about committed sales only, and nobody reaching a
+  uploads, rollbacks, `ProcurementCompleted` once per row after an import commits and never
+  after one rolls back, two concurrent sales of the last unit (one wins, one gets 409), the ledger hearing about committed sales only, and nobody reaching a
   shop outside their account or that they don't work in.
 
 ### Without Docker for the app

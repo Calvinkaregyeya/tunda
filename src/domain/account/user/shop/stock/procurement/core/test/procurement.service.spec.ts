@@ -2,6 +2,8 @@ jest.mock('typeorm-transactional', () => ({
   Transactional: () => () => undefined,
 }));
 
+import { EventBus, ProcurementCompletedEvent } from '../../../../../../../../events';
+import { StockItemNotFoundError } from '../../../core/stock.errors';
 import { StockItemRepository } from '../../../core/stock.repo';
 import { InvalidProcurementError } from '../procurement.errors';
 import { ProcurementRepository } from '../procurement.repo';
@@ -15,11 +17,13 @@ describe('ProcurementService', () => {
         findById: jest.fn().mockResolvedValue({ id: 'item-1' }),
         increase: jest.fn().mockResolvedValue(undefined),
       };
+      const events = { publishAfterCommit: jest.fn() };
       const service = new ProcurementService(
         procurementRepository as unknown as ProcurementRepository,
         stockItemRepository as unknown as StockItemRepository,
+        events as unknown as EventBus,
       );
-      return { service, procurementRepository, stockItemRepository };
+      return { service, procurementRepository, stockItemRepository, events };
     }
 
     it('records the procurement and adds its quantity to the stock item', async () => {
@@ -33,6 +37,23 @@ describe('ProcurementService', () => {
 
       expect(procurement).toMatchObject({ quantity: 4, totalCost: 10002, supplier: null });
       expect(stockItemRepository.increase).toHaveBeenCalledWith('item-1', 4, 'shop-1');
+    });
+
+    it('publishes ProcurementCompleted once the procurement commits', async () => {
+      const { service, events } = setup();
+
+      await service.receive('shop-1', { stockItemId: 'item-1', quantity: 4, unitCost: 2500.5 });
+
+      expect(events.publishAfterCommit).toHaveBeenCalledTimes(1);
+      const [event] = events.publishAfterCommit.mock.calls[0];
+      expect(event).toBeInstanceOf(ProcurementCompletedEvent);
+      expect(event).toMatchObject({
+        shopId: 'shop-1',
+        procurementId: 'proc-1',
+        stockItemId: 'item-1',
+        quantity: 4,
+        totalCost: 10002,
+      });
     });
 
     it('accepts stock that cost nothing', async () => {
@@ -55,6 +76,19 @@ describe('ProcurementService', () => {
       ).rejects.toBeInstanceOf(InvalidProcurementError);
       expect(procurementRepository.create).not.toHaveBeenCalled();
       expect(stockItemRepository.increase).not.toHaveBeenCalled();
+    });
+
+    it('publishes nothing for stock it could not receive', async () => {
+      const { service, stockItemRepository, events } = setup();
+      stockItemRepository.findById.mockResolvedValueOnce(null);
+
+      await expect(
+        service.receive('shop-1', { stockItemId: 'item-x', quantity: 1, unitCost: 100 }),
+      ).rejects.toBeInstanceOf(StockItemNotFoundError);
+      await expect(
+        service.receive('shop-1', { stockItemId: 'item-1', quantity: 0, unitCost: 100 }),
+      ).rejects.toBeInstanceOf(InvalidProcurementError);
+      expect(events.publishAfterCommit).not.toHaveBeenCalled();
     });
   });
 });

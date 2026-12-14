@@ -4,7 +4,7 @@ import request from 'supertest';
 import { Workbook } from 'exceljs';
 import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from '../src/app.module';
-import { EventBus } from '../src/events';
+import { EventBus, ProcurementCompletedEvent } from '../src/events';
 
 // The whole app against a real MySQL database: real transactions, real
 // rollbacks, real row locks. Every test signs up its own users and opens its
@@ -144,6 +144,27 @@ describe('Tunda (end to end)', () => {
   async function settledLedger(shop: Shop) {
     await events.drain();
     return ledger(shop);
+  }
+
+  // Every ProcurementCompletedEvent for one shop that `action` leads to, once
+  // each has reached its subscribers. Nothing in the app subscribes to it yet,
+  // so the test subscribes for the length of the action.
+  async function procurementEventsFrom(shopId: string, action: () => Promise<unknown>) {
+    const heard: ProcurementCompletedEvent[] = [];
+    const unsubscribe = events.subscribe(
+      ProcurementCompletedEvent,
+      (event) => {
+        if (event.shopId === shopId) heard.push(event);
+      },
+      'test',
+    );
+    try {
+      await action();
+      await events.drain();
+    } finally {
+      unsubscribe();
+    }
+    return heard;
   }
 
   // A signed-in owner with a shop holding 5 x A (1000 each) and 1 x B (2500.50).
@@ -415,23 +436,36 @@ describe('Tunda (end to end)', () => {
         .expect(409);
     });
 
-    it('adds stock through a procurement', async () => {
+    it('adds stock through a procurement, and publishes ProcurementCompleted', async () => {
       const owner = await signUp();
-      const shop = inShop(owner, await openShop(owner));
+      const shopId = await openShop(owner);
+      const shop = inShop(owner, shopId);
       const item = await shop
         .post('/api/stock-items', { sku: 'OIL', name: 'Oil 1L', sellingPrice: 9000 })
         .expect(201);
 
-      const procurement = await shop
-        .post('/api/procurements', {
-          stockItemId: item.body.data.id,
-          quantity: 2.5,
-          unitCost: 6900,
-          supplier: 'Wholesaler',
-        })
-        .expect(201);
-      expect(procurement.body.data.totalCost).toBe(17250);
+      let procurementId = '';
+      const heard = await procurementEventsFrom(shopId, async () => {
+        const procurement = await shop
+          .post('/api/procurements', {
+            stockItemId: item.body.data.id,
+            quantity: 2.5,
+            unitCost: 6900,
+            supplier: 'Wholesaler',
+          })
+          .expect(201);
+        expect(procurement.body.data.totalCost).toBe(17250);
+        procurementId = procurement.body.data.id;
+      });
+
       expect((await stockItem(shop, 'OIL')).quantity).toBe(2.5);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]).toMatchObject({
+        procurementId,
+        stockItemId: item.body.data.id,
+        quantity: 2.5,
+        totalCost: 17250,
+      });
     });
   });
 
@@ -474,15 +508,39 @@ describe('Tunda (end to end)', () => {
       expect((await stockItem(shop, 'SALT')).quantity).toBe(30);
     });
 
-    it('rolls back every row when one row fails', async () => {
+    it('publishes ProcurementCompleted for every row, once the whole import commits', async () => {
       const owner = await signUp();
-      const shop = inShop(owner, await openShop(owner));
-      const res = await importDelivery(shop, [
-        { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
-        { sku: 'NEW-WITHOUT-NAME', quantity: 1, unitCost: 100 },
-      ]).expect(422);
-      expect(res.body.error).toBe('MissingStockItemDetailsError');
+      const shopId = await openShop(owner);
+      const shop = inShop(owner, shopId);
 
+      let procurementIds: string[] = [];
+      const heard = await procurementEventsFrom(shopId, async () => {
+        const res = await importDelivery(shop, [
+          { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
+          { sku: 'RICE', quantity: 5, unitCost: 23500 },
+        ]).expect(201);
+        procurementIds = res.body.data.procurements.map((p: { id: string }) => p.id);
+      });
+
+      expect(heard.map((e) => e.procurementId).sort()).toEqual([...procurementIds].sort());
+      expect(heard.map((e) => e.totalCost).sort((a, b) => a - b)).toEqual([117500, 480000]);
+    });
+
+    it('rolls back every row when one row fails, and publishes nothing', async () => {
+      const owner = await signUp();
+      const shopId = await openShop(owner);
+      const shop = inShop(owner, shopId);
+
+      const heard = await procurementEventsFrom(shopId, async () => {
+        // The first row is received, and its event waits for a commit that never comes.
+        const res = await importDelivery(shop, [
+          { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
+          { sku: 'NEW-WITHOUT-NAME', quantity: 1, unitCost: 100 },
+        ]).expect(422);
+        expect(res.body.error).toBe('MissingStockItemDetailsError');
+      });
+
+      expect(heard).toEqual([]);
       expect((await shop.get('/api/stock-items').expect(200)).body.data).toEqual([]);
       expect((await shop.get('/api/procurements').expect(200)).body.data).toEqual([]);
     });

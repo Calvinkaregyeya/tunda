@@ -6,4 +6,5 @@ export { EventsModule } from './events.module';
 export { Subscribe } from './subscribe.decorator';
 
 export { ExpenseRecordedEvent } from './expense-recorded.event';
+export { ProcurementCompletedEvent } from './procurement-completed.event';
 export { SaleCompletedEvent } from './sale-completed.event';
