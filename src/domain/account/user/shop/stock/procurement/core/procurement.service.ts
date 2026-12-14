@@ -4,6 +4,7 @@ import { ProcurementModel } from '../../../../../../../model';
 import { round2 } from '../../../../../../money';
 import { StockItemNotFoundError } from '../../core/stock.errors';
 import { StockItemRepository } from '../../core/stock.repo';
+import { InvalidProcurementError } from './procurement.errors';
 import { ProcurementRepository } from './procurement.repo';
 
 export interface ReceiveStock {
@@ -27,6 +28,13 @@ export class ProcurementService {
   // bulk import), it joins that transaction instead of opening its own.
   @Transactional()
   async receive(shopId: string, input: ReceiveStock): Promise<ProcurementModel> {
+    if (!(input.quantity > 0)) {
+      throw new InvalidProcurementError(`Quantity must be above 0, not ${input.quantity}`);
+    }
+    if (!(input.unitCost >= 0)) {
+      throw new InvalidProcurementError(`Unit cost can't be negative: ${input.unitCost}`);
+    }
+
     const item = await this.stockItemRepository.findById(input.stockItemId, shopId);
     if (!item) throw new StockItemNotFoundError(input.stockItemId);
 

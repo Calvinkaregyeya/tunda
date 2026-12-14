@@ -27,6 +27,7 @@ flowchart TD
     procurement[procurement] -->|increases stock| stock
     bulk["bulk-procurement<br/>(coordinator)"] --> stock
     bulk --> procurement
+    bulk -->|reads the delivery file| integrations[("src/integrations<br/>spreadsheet reader")]
     sale -. SaleCompleted .-> events[("src/events")]
     expenses[expenses] -. ExpenseRecorded .-> events
     ledger[ledger] -. subscribes .-> events
@@ -34,6 +35,8 @@ flowchart TD
 
 Solid arrows are imports. Dotted arrows go through `src/events/`, so the modules at either end
 never import each other. Stock, ledger and expenses also depend on `shop` (left off the diagram).
+`src/integrations/` sits outside the domain: it deals with things from outside the app, like an
+uploaded spreadsheet, and imports nothing from `domain/`.
 
 ### 1. One-way dependencies: sale → stock, shop → user → account
 
@@ -93,14 +96,50 @@ factory.
 
 ### 2. A coordinator: bulk-procurement
 
-Importing a supplier's delivery list creates any stock items that don't exist yet **and** records
-a procurement for every row. That needs both `stock` and `procurement`, and neither of them
+Importing a supplier's delivery spreadsheet creates any stock items that don't exist yet **and**
+records a procurement for every row. That needs both `stock` and `procurement`, and neither of them
 should know about the other's half of the job.
 
 So [`BulkProcurementService`](src/domain/account/user/shop/stock/procurement/bulk-procurement/core/bulk-procurement.service.ts)
-sits above both. It decides the order of the steps; the rules stay in the modules it calls (stock
-still rejects a duplicate SKU, procurement still adds the stock). Nothing imports the coordinator.
-The whole import is one transaction: if row 7 is bad, rows 1–6 are undone too.
+sits above both, and it only calls services:
+
+```ts
+@Transactional() // all rows or none: one bad row rolls back every row before it
+async import(shopId: string, file: SpreadsheetFile, supplier?: string) {
+  const rows = await this.spreadsheetReader.read(file, DELIVERY_COLUMNS); // 1. read the rows
+  let createdItems = 0;
+  const procurements: ProcurementModel[] = [];
+  for (const row of rows) {
+    // 2. find or create: an SKU already in stock comes back as it is
+    const { item, created } = await this.stockService.findOrCreate({
+      shopId, sku: row.sku, name: row.name, sellingPrice: row.sellingPrice,
+    });
+    if (created) createdItems++;
+    // 3. receive: joins the import's transaction
+    procurements.push(await this.procurementService.receive(shopId, {
+      stockItemId: item.id, quantity: row.quantity, unitCost: row.unitCost, supplier,
+    }));
+  }
+  return { createdItems, procurements };
+}
+```
+
+It decides the order of the steps, and the rules stay where they belong:
+
+- **Reading the file** is the [`SpreadsheetReader`](src/integrations/spreadsheet/spreadsheet.reader.ts)'s
+  job, in `src/integrations/`, outside the domain. It reads `.xlsx` and `.csv` with
+  [exceljs](https://github.com/exceljs/exceljs) and knows nothing about deliveries: the coordinator
+  passes the columns it wants (`DELIVERY_COLUMNS`) and gets typed rows back. A file it can't use (the
+  wrong format, a missing column, a cell that isn't a number) is a 422 `InvalidSpreadsheetError`,
+  with the row number, before any row is imported.
+- **Finding or creating the SKU** is stock's rule (`StockService.findOrCreate`): an SKU already in
+  the shop comes back as it is, and a new one needs a name and a selling price.
+  `POST /stock-items` still refuses a duplicate SKU.
+- **Receiving the stock** is procurement's (`ProcurementService.receive`): it refuses a quantity
+  that isn't above 0, which would otherwise take stock out, and adds the rest to the item.
+
+Nothing imports the coordinator. The whole import is one transaction: if row 7 is bad, rows 1–6
+are undone too.
 
 ### 3. Events: sale → ledger, through publish/subscribe
 
@@ -188,6 +227,9 @@ Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money 
   database enforced but no repository turned into a domain error: a duplicate becomes 409, a
   missing or still-used reference 422 or 409, a value that doesn't fit 422, without sending SQL or
   values to the client, and it logs a warning so the missing domain error gets noticed.
+  [`IntegrationErrorFilter`](src/web/integration-error.filter.ts) does the same for the
+  integrations layer: input from outside the app that it can't use, like a broken spreadsheet,
+  is a 422.
 
 ---
 
@@ -202,6 +244,8 @@ src/
 ├── model/                       # TypeORM entities (*.model.ts)
 ├── database/                    # MySQL error codes, for repositories and DatabaseErrorFilter
 ├── events/                      # the event bus and event classes, shared by publishers and subscribers
+├── integrations/                # things from outside the app, outside the domain
+│   └── spreadsheet/             #   reads uploaded .xlsx and .csv files into typed rows
 ├── domain/                      # the business rules: services, repositories, errors
 │   ├── domain.error.ts          # NotFound / Conflict / Invalid / Unauthenticated base errors
 │   └── account/
@@ -316,15 +360,17 @@ AUTH="authorization: Bearer $TOKEN"
 # Open a shop in the account: Rose works in it
 SHOP=$(curl -s -X POST $API/shops -H "$AUTH" -H "$JSON" -d '{"name":"Corner shop"}' | jq -r .data.id)
 
-# Import a delivery: creates both items and records three procurements (the coordinator)
-curl -s -X POST $API/bulk-procurements -H "$AUTH" -H "x-shop: $SHOP" -H "$JSON" -d '{
-  "supplier": "Kampala Wholesalers",
-  "items": [
-    { "sku": "RICE-5KG",  "name": "Rice 5kg",  "sellingPrice": 28000, "quantity": 20, "unitCost": 24000 },
-    { "sku": "SUGAR-1KG", "name": "Sugar 1kg", "sellingPrice": 4500,  "quantity": 2,  "unitCost": 3800 },
-    { "sku": "RICE-5KG",  "quantity": 5, "unitCost": 23500 }
-  ]
-}' | jq '{message, createdItems: .data.createdItems, procurements: (.data.procurements | length)}'
+# Import a delivery spreadsheet: creates both items and records three procurements (the
+# coordinator). A .xlsx file with the same columns works too.
+cat > delivery.csv <<'CSV'
+sku,name,sellingPrice,quantity,unitCost
+RICE-5KG,Rice 5kg,28000,20,24000
+SUGAR-1KG,Sugar 1kg,4500,2,3800
+RICE-5KG,,,5,23500
+CSV
+curl -s -X POST $API/bulk-procurements -H "$AUTH" -H "x-shop: $SHOP" \
+  -F file=@delivery.csv -F supplier="Kampala Wholesalers" \
+  | jq '{message, createdItems: .data.createdItems, procurements: (.data.procurements | length)}'
 
 RICE=$(curl -s $API/stock-items -H "$AUTH" -H "x-shop: $SHOP" | jq -r '.data[] | select(.sku=="RICE-5KG") | .id')
 SUGAR=$(curl -s $API/stock-items -H "$AUTH" -H "x-shop: $SHOP" | jq -r '.data[] | select(.sku=="SUGAR-1KG") | .id')
@@ -388,14 +434,16 @@ migration first, and refuse to run against a database whose name doesn't end in 
 
 - **Unit tests** (`src/**/test/*.spec.ts`): each sale strategy, the strategy factory, the sale
   service (publishes `SaleCompleted` only for completed sales), the bulk-procurement coordinator,
-  the ledger and that it hears its events through the bus, the event bus and `@Subscribe()`
-  wiring, both user-creation strategies, phone numbers, password hashing, sign-up, sign-in
-  and choosing an account, accounts and their users, shops and their users, `AuthGuard`,
-  `AccountGuard`, `ShopGuard`, the database error filter, and the success envelope.
+  the spreadsheet reader (real `.xlsx` and `.csv` files built in memory), finding or creating a
+  stock item, receiving stock, the ledger and that it hears its events through the bus, the event
+  bus and `@Subscribe()` wiring, both user-creation strategies, phone numbers, password hashing,
+  sign-up, sign-in and choosing an account, accounts and their users, shops and their users,
+  `AuthGuard`, `AccountGuard`, `ShopGuard`, the database and integration error filters, and the
+  success envelope.
 - **End-to-end tests** ([`test/app.e2e-spec.ts`](test/app.e2e-spec.ts)): the whole app over HTTP
   on real MySQL. They cover signing up and in, choosing an account, a user in two accounts, a
-  taken phone number (409), owners and members, rollbacks, two concurrent sales of the last unit
-  (one wins, one gets 409), the ledger hearing about committed sales only, and nobody reaching a
+  taken phone number (409), owners and members, importing a delivery from `.csv` and `.xlsx`
+  uploads, rollbacks, two concurrent sales of the last unit (one wins, one gets 409), the ledger hearing about committed sales only, and nobody reaching a
   shop outside their account or that they don't work in.
 
 ### Without Docker for the app

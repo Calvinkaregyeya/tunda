@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { Workbook } from 'exceljs';
 import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from '../src/app.module';
 import { EventBus } from '../src/events';
@@ -93,13 +94,37 @@ describe('Tunda (end to end)', () => {
     return {
       get: (url: string) => api().get(url).set(headers),
       post: (url: string, body: object) => api().post(url).set(headers).send(body),
+      // A multipart form: one file, plus any text fields.
+      upload: (url: string, file: Buffer, filename: string, fields: Record<string, string> = {}) => {
+        const req = api().post(url).set(headers);
+        for (const [name, value] of Object.entries(fields)) req.field(name, value);
+        return req.attach('file', file, filename);
+      },
     };
   }
   type Shop = ReturnType<typeof inShop>;
 
   type Row = { sku: string; name?: string; sellingPrice?: number; quantity: number; unitCost: number };
 
-  const importDelivery = (shop: Shop, items: Row[]) => shop.post('/api/bulk-procurements', { items });
+  const DELIVERY_HEADERS = ['sku', 'name', 'sellingPrice', 'quantity', 'unitCost'] as const;
+
+  // A delivery spreadsheet as a .csv file: one header row, then one row per item.
+  function deliveryCsv(items: Row[], headers: readonly string[] = DELIVERY_HEADERS): Buffer {
+    const cell = (value: unknown) =>
+      value === undefined ? '' : `"${String(value).replace(/"/g, '""')}"`;
+    const lines = items.map((item) =>
+      headers.map((h) => cell(item[h as keyof Row])).join(','),
+    );
+    return Buffer.from([headers.join(','), ...lines].join('\n'));
+  }
+
+  const importDelivery = (shop: Shop, items: Row[], supplier?: string) =>
+    shop.upload(
+      '/api/bulk-procurements',
+      deliveryCsv(items),
+      'delivery.csv',
+      supplier ? { supplier } : {},
+    );
 
   async function stockItem(shop: Shop, sku: string) {
     const res = await shop.get('/api/stock-items').expect(200);
@@ -424,16 +449,89 @@ describe('Tunda (end to end)', () => {
       expect((await stockItem(shop, 'RICE')).quantity).toBe(25);
     });
 
+    it('imports a .xlsx file too, with the supplier from the form', async () => {
+      const owner = await signUp();
+      const shop = inShop(owner, await openShop(owner));
+      const workbook = new Workbook();
+      workbook.addWorksheet('Delivery').addRows([
+        ['SKU', 'Name', 'Selling price', 'Quantity', 'Unit cost'],
+        ['OIL', 'Oil 1L', 9000, 12, 7000],
+        ['SALT', 'Salt 500g', 1500, 30, 1000],
+      ]);
+      const file = Buffer.from(await workbook.xlsx.writeBuffer());
+
+      const res = await shop
+        .upload('/api/bulk-procurements', file, 'delivery.xlsx', { supplier: 'Kampala Wholesalers' })
+        .expect(201);
+
+      expect(res.body.message).toBe('Delivery imported');
+      expect(res.body.data.createdItems).toBe(2);
+      expect(res.body.data.procurements.map((p: { supplier: string }) => p.supplier)).toEqual([
+        'Kampala Wholesalers',
+        'Kampala Wholesalers',
+      ]);
+      expect((await stockItem(shop, 'OIL')).quantity).toBe(12);
+      expect((await stockItem(shop, 'SALT')).quantity).toBe(30);
+    });
+
     it('rolls back every row when one row fails', async () => {
       const owner = await signUp();
       const shop = inShop(owner, await openShop(owner));
-      await importDelivery(shop, [
+      const res = await importDelivery(shop, [
         { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
         { sku: 'NEW-WITHOUT-NAME', quantity: 1, unitCost: 100 },
       ]).expect(422);
+      expect(res.body.error).toBe('MissingStockItemDetailsError');
 
       expect((await shop.get('/api/stock-items').expect(200)).body.data).toEqual([]);
       expect((await shop.get('/api/procurements').expect(200)).body.data).toEqual([]);
+    });
+
+    it('refuses a negative quantity, which would take stock out, and rolls back', async () => {
+      const owner = await signUp();
+      const shop = inShop(owner, await openShop(owner));
+      const res = await importDelivery(shop, [
+        { sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 24000 },
+        { sku: 'RICE', quantity: -5, unitCost: 24000 },
+      ]).expect(422);
+      expect(res.body.error).toBe('InvalidProcurementError');
+
+      expect((await shop.get('/api/stock-items').expect(200)).body.data).toEqual([]);
+    });
+
+    it('refuses a file it cannot use before touching stock (422)', async () => {
+      const owner = await signUp();
+      const shop = inShop(owner, await openShop(owner));
+      const withoutCost = deliveryCsv(
+        [{ sku: 'RICE', name: 'Rice 5kg', sellingPrice: 28000, quantity: 20, unitCost: 0 }],
+        ['sku', 'name', 'sellingPrice', 'quantity'],
+      );
+
+      const missingColumn = await shop
+        .upload('/api/bulk-procurements', withoutCost, 'delivery.csv')
+        .expect(422);
+      expect(missingColumn.body).toEqual({
+        statusCode: 422,
+        error: 'InvalidSpreadsheetError',
+        message: 'The first row needs these columns: unitCost',
+      });
+
+      const notASpreadsheet = await shop
+        .upload('/api/bulk-procurements', Buffer.from('%PDF-1.7'), 'delivery.pdf')
+        .expect(422);
+      expect(notASpreadsheet.body.error).toBe('InvalidSpreadsheetError');
+
+      expect((await shop.get('/api/stock-items').expect(200)).body.data).toEqual([]);
+    });
+
+    it('needs a file (400), and refuses one over 1 MB (413)', async () => {
+      const owner = await signUp();
+      const shop = inShop(owner, await openShop(owner));
+
+      await shop.post('/api/bulk-procurements', { supplier: 'No file' }).expect(400);
+      await shop
+        .upload('/api/bulk-procurements', Buffer.alloc(1024 * 1024 + 1, 'a'), 'delivery.csv')
+        .expect(413);
     });
   });
 

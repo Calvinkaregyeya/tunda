@@ -21,6 +21,7 @@ import { UserModule } from './web/account/user/user.module';
 import { AuthGuard } from './web/auth/auth.guard';
 import { DatabaseErrorFilter } from './web/database-error.filter';
 import { DomainErrorFilter } from './web/domain-error.filter';
+import { IntegrationErrorFilter } from './web/integration-error.filter';
 import { HealthModule } from './web/health/health.module';
 import { SuccessResponseInterceptor } from './web/success-response.interceptor';
 
@@ -58,8 +59,10 @@ import { SuccessResponseInterceptor } from './web/success-response.interceptor';
     { provide: APP_GUARD, useClass: AuthGuard },
     // Every successful response is { success, message, data }.
     { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
-    // Errors in business terms, then the database's own as a safety net.
+    // Errors in business terms, a file or other input from outside the app
+    // that can't be used, then the database's own as a safety net.
     { provide: APP_FILTER, useClass: DomainErrorFilter },
+    { provide: APP_FILTER, useClass: IntegrationErrorFilter },
     { provide: APP_FILTER, useClass: DatabaseErrorFilter },
     {
       provide: APP_PIPE,
