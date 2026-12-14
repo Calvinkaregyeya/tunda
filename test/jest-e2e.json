@@ -3,10 +3,10 @@
   "rootDir": "..",
   "testRegex": "test/.*\\.e2e-spec\\.ts$",
   "transform": {
-    "node_modules[/\\\\].*[/\\\\]@nestjs[/\\\\].*\\.js$": "<rootDir>/jest-nest-esm-transform.cjs",
+    "node_modules[/\\\\].*[/\\\\](@nestjs|emittery)[/\\\\].*\\.js$": "<rootDir>/jest-nest-esm-transform.cjs",
     "^.+\\.ts$": "ts-jest"
   },
-  "transformIgnorePatterns": ["[/\\\\]node_modules[/\\\\](?!\\.pnpm[/\\\\]@nestjs\\+|@nestjs\\/)"],
+  "transformIgnorePatterns": ["[/\\\\]node_modules[/\\\\](?!\\.pnpm[/\\\\](@nestjs\\+|emittery@)|@nestjs\\/|emittery\\/)"],
   "globalSetup": "<rootDir>/test/global-setup.ts",
   "setupFiles": ["<rootDir>/test/setup-env.ts"],
   "testEnvironment": "node",

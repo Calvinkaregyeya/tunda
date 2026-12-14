@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import { runOnTransactionCommit, Transactional } from 'typeorm-transactional';
-import { SaleCompletedEvent } from '../../../../../../../events';
+import { Transactional } from 'typeorm-transactional';
+import { EventBus, SaleCompletedEvent } from '../../../../../../../events';
 import { SaleModel, SaleType } from '../../../../../../../model';
 import { StockItemNotFoundError } from '../../core/stock.errors';
 import { StockItemRepository } from '../../core/stock.repo';
@@ -26,7 +25,7 @@ export class SaleService {
     private readonly saleStrategyFactory: SaleStrategyFactory,
     private readonly saleRepository: SaleRepository,
     private readonly stockItemRepository: StockItemRepository,
-    private readonly events: EventEmitter2,
+    private readonly events: EventBus,
   ) {}
 
   // One transaction for the whole sale: the sale row, every stock reduction
@@ -37,18 +36,15 @@ export class SaleService {
     const sale = await strategy.create(shopId, input.items);
 
     if (strategy.completesSale) {
-      // Only once the sale is committed: listeners never hear about a sale
+      // Only once the sale is committed: subscribers never hear about a sale
       // that was rolled back, and the sale doesn't wait for them.
-      runOnTransactionCommit(() =>
-        this.events.emit(
-          SaleCompletedEvent.eventName,
-          new SaleCompletedEvent(
-            shopId,
-            sale.id,
-            sale.type as SaleCompletedEvent['saleType'],
-            sale.total,
-            sale.amountPaid,
-          ),
+      this.events.publishAfterCommit(
+        new SaleCompletedEvent(
+          shopId,
+          sale.id,
+          sale.type as SaleCompletedEvent['saleType'],
+          sale.total,
+          sale.amountPaid,
         ),
       );
     }

@@ -1,4 +1,10 @@
-import { ExpenseRecordedEvent, SaleCompletedEvent } from '../../../../../../../events';
+import { Test } from '@nestjs/testing';
+import {
+  EventBus,
+  EventsModule,
+  ExpenseRecordedEvent,
+  SaleCompletedEvent,
+} from '../../../../../../../events';
 import { LedgerListener } from '../ledger.listener';
 import { LedgerService } from '../ledger.service';
 
@@ -39,13 +45,23 @@ describe('LedgerListener', () => {
     );
   });
 
-  it('logs instead of throwing when the ledger write fails: the sale still stands', async () => {
-    const { listener, ledgerService } = setup();
-    ledgerService.record.mockRejectedValueOnce(new Error('database is down'));
-    const log = jest.spyOn((listener as any).logger, 'error').mockImplementation(() => undefined);
-    await expect(
-      listener.onSaleCompleted(new SaleCompletedEvent('shop-1', 'sale-3', 'paid', 10, 10)),
-    ).resolves.toBeUndefined();
-    expect(log).toHaveBeenCalled();
+  // Through the bus rather than by calling the methods, so a missing or wrong
+  // @Subscribe() fails here.
+  it('hears completed sales and recorded expenses through the bus', async () => {
+    const ledgerService = { record: jest.fn().mockResolvedValue(undefined) };
+    const moduleRef = await Test.createTestingModule({
+      imports: [EventsModule],
+      providers: [LedgerListener, { provide: LedgerService, useValue: ledgerService }],
+    }).compile();
+    await moduleRef.init();
+    const bus = moduleRef.get(EventBus);
+
+    await bus.publish(new SaleCompletedEvent('shop-1', 'sale-1', 'paid', 4500, 4500));
+    await bus.publish(new ExpenseRecordedEvent('shop-1', 'exp-1', 'Rent', 150000));
+
+    expect(ledgerService.record.mock.calls.map(([entry]) => entry.sourceId)).toEqual([
+      'sale-1',
+      'exp-1',
+    ]);
   });
 });

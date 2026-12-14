@@ -29,7 +29,7 @@ flowchart TD
     bulk --> procurement
     sale -. SaleCompleted .-> events[("src/events")]
     expenses[expenses] -. ExpenseRecorded .-> events
-    ledger[ledger] -. listens .-> events
+    ledger[ledger] -. subscribes .-> events
 ```
 
 Solid arrows are imports. Dotted arrows go through `src/events/`, so the modules at either end
@@ -102,21 +102,47 @@ sits above both. It decides the order of the steps; the rules stay in the module
 still rejects a duplicate SKU, procurement still adds the stock). Nothing imports the coordinator.
 The whole import is one transaction: if row 7 is bad, rows 1–6 are undone too.
 
-### 3. Events: sale → ledger
+### 3. Events: sale → ledger, through publish/subscribe
 
 When a sale completes, the ledger records the money. The sale doesn't need to wait for that, and
-it shouldn't know the ledger exists. So `SaleService` publishes a `SaleCompletedEvent` and the
-[ledger listener](src/domain/account/user/shop/ledger/core/ledger.listener.ts) handles it.
+it shouldn't know the ledger exists. So `SaleService` publishes a `SaleCompletedEvent` to the
+[event bus](src/events/event-bus.ts), and the
+[ledger listener](src/domain/account/user/shop/ledger/core/ledger.listener.ts) subscribes to it.
+
+```ts
+// Sale, inside its transaction
+this.events.publishAfterCommit(new SaleCompletedEvent(shopId, sale.id, 'paid', total, total));
+
+// The ledger
+@Subscribe(SaleCompletedEvent)
+async onSaleCompleted(event: SaleCompletedEvent) { ... }
+```
 
 - **Events live in [`src/events/`](src/events), outside `domain/`.** The publisher and the
-  listener share only the event class, never each other's modules.
-- **Events are published after the transaction commits** (`runOnTransactionCommit`), so the
-  ledger never hears about a sale that was rolled back.
+  subscriber share only the event class and the bus, never each other's modules.
+- **An event's class is its topic.** There are no string names to keep in sync. `@Subscribe()`
+  checks at compile time that the method takes that event, and `EventsModule` finds every
+  `@Subscribe()` method when the app starts.
+- **[emittery](https://github.com/sindresorhus/emittery) delivers them**, behind the bus:
+  nothing outside [`event-bus.ts`](src/events/event-bus.ts) imports it. The bus gives each
+  event class a symbol of its own as emittery's event name.
+- **`publish(event)` waits for every subscriber**, one after another, in the order they
+  subscribed (emittery's `emitSerial`).
+- **A failing subscriber doesn't fail the publisher.** emittery stops at the first subscriber
+  that throws, so the bus wraps each one: it logs which subscriber failed on which event and runs
+  the rest. Under test the default flips to throwing, so a broken subscriber fails the test
+  instead of being one more line in the log.
+- **Events from inside a transaction are published after it commits** (`publishAfterCommit`),
+  and dropped if it rolls back. The ledger never hears about a sale that was rolled back, and the
+  sale doesn't wait for the ledger.
+- **`drain()` waits for every event still in flight**, including ones that subscribers publish
+  in turn. The end-to-end tests drain before reading the ledger instead of polling it, and Nest
+  drains on shutdown, so `docker stop` doesn't cut an event off.
 - **The ledger is idempotent**: `(source, sourceId)` is unique, so the same event recorded twice
   makes one entry.
-- **A listener failure doesn't undo the sale**: by then the sale has committed. The listener logs
-  the error. A production system would make delivery reliable, for example with an outbox table;
-  this demo uses in-process events and keeps it simple.
+- **It's in-process.** The bus is a tool for keeping modules apart, not a message broker: events
+  don't leave the process and aren't stored. A production system that can't lose one would write
+  it to an outbox table in the same transaction and publish from there.
 
 Expenses work the same way: `ExpenseRecordedEvent` → the ledger records money out.
 
@@ -175,7 +201,7 @@ src/
 ├── migrations/                  # generated from the models
 ├── model/                       # TypeORM entities (*.model.ts)
 ├── database/                    # MySQL error codes, for repositories and DatabaseErrorFilter
-├── events/                      # event classes, shared by publishers and listeners
+├── events/                      # the event bus and event classes, shared by publishers and subscribers
 ├── domain/                      # the business rules: services, repositories, errors
 │   ├── domain.error.ts          # NotFound / Conflict / Invalid / Unauthenticated base errors
 │   └── account/
@@ -195,7 +221,7 @@ src/
 │               │   └── sale/
 │               │       └── core/                # strategies/ (paid, credit, quotation), factories/
 │               ├── ledger/
-│               │   └── core/                    # listens for events
+│               │   └── core/                    # subscribes to events
 │               └── expenses/
 │                   └── core/
 └── web/                         # HTTP: controllers, DTOs, Nest modules, in the same tree as domain/
@@ -362,7 +388,8 @@ migration first, and refuse to run against a database whose name doesn't end in 
 
 - **Unit tests** (`src/**/test/*.spec.ts`): each sale strategy, the strategy factory, the sale
   service (publishes `SaleCompleted` only for completed sales), the bulk-procurement coordinator,
-  the ledger, both user-creation strategies, phone numbers, password hashing, sign-up, sign-in
+  the ledger and that it hears its events through the bus, the event bus and `@Subscribe()`
+  wiring, both user-creation strategies, phone numbers, password hashing, sign-up, sign-in
   and choosing an account, accounts and their users, shops and their users, `AuthGuard`,
   `AccountGuard`, `ShopGuard`, the database error filter, and the success envelope.
 - **End-to-end tests** ([`test/app.e2e-spec.ts`](test/app.e2e-spec.ts)): the whole app over HTTP
@@ -402,7 +429,8 @@ however deep, joins that transaction without being passed a transaction object.
   and for a sign-up the account itself, in one transaction. `ShopService.addUser` wraps that and
   the user's place in the shop in one more, so a failure leaves no half-added user.
 - `ShopService.open` creates the shop and puts its opener in it in one transaction.
-- `runOnTransactionCommit` delays publishing an event until the commit has happened.
+- `EventBus.publishAfterCommit` hooks `runOnTransactionComplete` to publish an event only once
+  the outermost transaction has committed, and to drop it on a rollback.
 
 ## Migrations
 
@@ -430,6 +458,7 @@ the model names, and the next `schema:log` then wants to drop the extra one.
 - **Adding an existing user to another account.** Adding someone to a shop always creates a new
   user, so a phone number that's already registered is refused (409). A user gets into more than
   one account by opening one.
-- **Reliable event delivery.** Events are in-process. If the process stops between a sale
-  committing and the ledger writing, that ledger entry is lost.
+- **Reliable event delivery.** Events are in-process and not stored. If the process crashes
+  between a sale committing and the ledger writing, that ledger entry is lost. (A graceful
+  shutdown waits for it.)
 - **Most of an ERP**: customers, payments against credit sales, returns, reports, and so on.

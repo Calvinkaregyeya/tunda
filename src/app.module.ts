@@ -1,6 +1,5 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
-import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
@@ -8,6 +7,7 @@ import {
   deleteDataSourceByName,
 } from 'typeorm-transactional';
 import { databaseOptions } from './config/database.options';
+import { EventsModule } from './events';
 import { AccountModule } from './web/account/account.module';
 import { AuthModule } from './web/account/user/auth/auth.module';
 import { ExpenseModule } from './web/account/user/shop/expenses/expense.module';
@@ -37,8 +37,9 @@ import { SuccessResponseInterceptor } from './web/success-response.interceptor';
         return addTransactionalDataSource(new DataSource(options));
       },
     }),
-    // In-process events: sale publishes SaleCompleted, ledger listens.
-    EventEmitterModule.forRoot(),
+    // In-process publish/subscribe: sale publishes SaleCompleted, the ledger
+    // subscribes to it.
+    EventsModule,
     HealthModule,
     // The tree, root first: account → user → auth and shop → shop's modules.
     AccountModule,

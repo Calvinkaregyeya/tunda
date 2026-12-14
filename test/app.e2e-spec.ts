@@ -3,12 +3,14 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from '../src/app.module';
+import { EventBus } from '../src/events';
 
 // The whole app against a real MySQL database: real transactions, real
 // rollbacks, real row locks. Every test signs up its own users and opens its
 // own shops, so tests don't share data.
 describe('Tunda (end to end)', () => {
   let app: INestApplication;
+  let events: EventBus;
 
   beforeAll(async () => {
     initializeTransactionalContext();
@@ -16,6 +18,7 @@ describe('Tunda (end to end)', () => {
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
     await app.init();
+    events = app.get(EventBus);
   });
 
   afterAll(async () => {
@@ -110,15 +113,12 @@ describe('Tunda (end to end)', () => {
     return (await shop.get('/api/ledger').expect(200)).body.data;
   }
 
-  // The ledger hears about sales through an event fired after the commit, so
-  // its entries can land a moment after the response.
-  async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      const value = await read();
-      if (done(value) || Date.now() > deadline) return value;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+  // The ledger hears about sales through an event published after the commit,
+  // so its entries can land a moment after the response. Wait for every event
+  // in flight to reach its subscribers, then read it.
+  async function settledLedger(shop: Shop) {
+    await events.drain();
+    return ledger(shop);
   }
 
   // A signed-in owner with a shop holding 5 x A (1000 each) and 1 x B (2500.50).
@@ -453,7 +453,8 @@ describe('Tunda (end to end)', () => {
       expect((await stockItem(shop, 'A')).quantity).toBe(3);
       expect((await stockItem(shop, 'B')).quantity).toBe(0);
 
-      const book = await eventually(() => ledger(shop), (l) => l.entries.length === 1);
+      const book = await settledLedger(shop);
+      expect(book.entries).toHaveLength(1);
       expect(book.entries[0]).toMatchObject({
         source: 'sale',
         sourceId: sale.body.data.id,
@@ -474,7 +475,7 @@ describe('Tunda (end to end)', () => {
       // Item A was reduced inside the transaction; the rollback put it back.
       expect((await stockItem(shop, 'A')).quantity).toBe(5);
       expect((await shop.get('/api/sales').expect(200)).body.data).toEqual([]);
-      expect((await ledger(shop)).entries).toEqual([]);
+      expect((await settledLedger(shop)).entries).toEqual([]);
     });
 
     it('prices a quotation without touching stock or the ledger', async () => {
@@ -484,9 +485,8 @@ describe('Tunda (end to end)', () => {
       expect(quote.body.data.total).toBe(50000);
       expect((await stockItem(shop, 'A')).quantity).toBe(5);
 
-      // Give a (wrong) event time to arrive, then check nothing did.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect((await ledger(shop)).entries).toEqual([]);
+      // Nothing in flight could still reach the ledger.
+      expect((await settledLedger(shop)).entries).toEqual([]);
     });
 
     it('records a credit sale as unpaid', async () => {
@@ -495,7 +495,8 @@ describe('Tunda (end to end)', () => {
       const sale = await sell(shop, 'credit', [{ stockItemId: a, quantity: 1 }]).expect(201);
       expect(sale.body.data.amountPaid).toBe(0);
 
-      const book = await eventually(() => ledger(shop), (l) => l.entries.length === 1);
+      const book = await settledLedger(shop);
+      expect(book.entries).toHaveLength(1);
       expect(book.entries[0].description).toBe('Credit sale (paid 0 of 1000)');
     });
 
@@ -546,7 +547,8 @@ describe('Tunda (end to end)', () => {
         .expect(201);
       expect(expense.body.message).toBe('Expense recorded');
 
-      const book = await eventually(() => ledger(shop), (l) => l.entries.length === 1);
+      const book = await settledLedger(shop);
+      expect(book.entries).toHaveLength(1);
       expect(book.entries[0]).toMatchObject({ source: 'expense', amount: -150000 });
       expect(book.balance).toBe(-150000);
     });

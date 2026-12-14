@@ -1,12 +1,10 @@
-// Run commit hooks straight away and make @Transactional() a no-op: this spec
-// is about what SaleService decides, not about the database.
+// Make @Transactional() a no-op: this spec is about what SaleService decides,
+// not about the database.
 jest.mock('typeorm-transactional', () => ({
   Transactional: () => () => undefined,
-  runOnTransactionCommit: (callback: () => void) => callback(),
 }));
 
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import { SaleCompletedEvent } from '../../../../../../../../events';
+import { EventBus, SaleCompletedEvent } from '../../../../../../../../events';
 import { SaleModel } from '../../../../../../../../model';
 import { StockItemNotFoundError } from '../../../core/stock.errors';
 import { StockItemRepository } from '../../../core/stock.repo';
@@ -31,12 +29,12 @@ describe('SaleService', () => {
     const factory = { getStrategy: jest.fn().mockReturnValue(strategy) };
     const saleRepository = { findByStockItem: jest.fn().mockResolvedValue([sale]) };
     const stockItemRepository = { findById: jest.fn().mockResolvedValue({ id: 'item-a' }) };
-    const events = { emit: jest.fn() };
+    const events = { publishAfterCommit: jest.fn() };
     const service = new SaleService(
       factory as unknown as SaleStrategyFactory,
       saleRepository as unknown as SaleRepository,
       stockItemRepository as unknown as StockItemRepository,
-      events as unknown as EventEmitter2,
+      events as unknown as EventBus,
     );
     return { service, factory, strategy, events, stockItemRepository };
   }
@@ -53,16 +51,15 @@ describe('SaleService', () => {
   it('publishes SaleCompleted once a completing sale commits', async () => {
     const { service, events } = setup(true);
     await service.create('shop-1', { type: 'paid', items });
-    expect(events.emit).toHaveBeenCalledWith(
-      SaleCompletedEvent.eventName,
-      expect.objectContaining({ shopId: 'shop-1', saleId: 'sale-1', total: 3000 }),
-    );
+    const [event] = events.publishAfterCommit.mock.calls[0];
+    expect(event).toBeInstanceOf(SaleCompletedEvent);
+    expect(event).toMatchObject({ shopId: 'shop-1', saleId: 'sale-1', total: 3000 });
   });
 
   it('publishes nothing for a sale that does not complete (a quotation)', async () => {
     const { service, events } = setup(false);
     await service.create('shop-1', { type: 'quotation', items });
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.publishAfterCommit).not.toHaveBeenCalled();
   });
 
   it('finds sales for a stock item only if the item is in the shop', async () => {

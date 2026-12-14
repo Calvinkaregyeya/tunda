@@ -10,6 +10,9 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api');
+  // On SIGTERM (docker stop), let events still in flight reach their
+  // subscribers before the database connection closes.
+  app.enableShutdownHooks();
 
   const docs = new DocumentBuilder()
     .setTitle('Tunda API')

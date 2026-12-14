@@ -1,4 +1,4 @@
-// NestJS 12 ships its packages as ES modules, which Jest (CommonJS) can't load.
+// NestJS 12 and emittery ship as ES modules, which Jest (CommonJS) can't load.
 // This transpiles just those files to CommonJS for the test run. The app itself
 // doesn't need it: Node 22 loads the ES modules directly.
 const ts = require('typescript');

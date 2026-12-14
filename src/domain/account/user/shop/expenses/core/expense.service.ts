@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import { runOnTransactionCommit, Transactional } from 'typeorm-transactional';
-import { ExpenseRecordedEvent } from '../../../../../../events';
+import { Transactional } from 'typeorm-transactional';
+import { EventBus, ExpenseRecordedEvent } from '../../../../../../events';
 import { ExpenseModel } from '../../../../../../model';
 import { ExpenseRepository } from './expense.repo';
 
@@ -11,17 +10,14 @@ import { ExpenseRepository } from './expense.repo';
 export class ExpenseService {
   constructor(
     private readonly expenseRepository: ExpenseRepository,
-    private readonly events: EventEmitter2,
+    private readonly events: EventBus,
   ) {}
 
   @Transactional()
   async record(shopId: string, description: string, amount: number): Promise<ExpenseModel> {
     const expense = await this.expenseRepository.create(shopId, description, amount);
-    runOnTransactionCommit(() =>
-      this.events.emit(
-        ExpenseRecordedEvent.eventName,
-        new ExpenseRecordedEvent(shopId, expense.id, expense.description, expense.amount),
-      ),
+    this.events.publishAfterCommit(
+      new ExpenseRecordedEvent(shopId, expense.id, expense.description, expense.amount),
     );
     return expense;
   }
